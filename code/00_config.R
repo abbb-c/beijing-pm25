@@ -1,0 +1,28 @@
+# 00_config.R —— 全局常量
+# 负责人：A
+# 职责：全组唯一的参数定义处。任何脚本都不得自行重复定义这些值。
+# 依赖：无
+
+# ---- 数据清洗 ----
+MIN_HOURS <- 20        # 计算日均所需的最少有效小时数
+RAW_FILE  <- "data/raw/PRSA_data_2010.1.1-2014.12.31.csv"
+
+# ---- 分类阈值（μg/m³，日均口径）----
+TH_MAIN  <- 60         # 主阈值：GB 3095—2026 过渡阶段 PM2.5 日均二级限值
+TH_EXTRA <- 150        # 敏感性阈值：重污染口径
+
+# ---- 时间划分（按 target_date 的年份）----
+SPLIT_TRAIN <- 2010:2012
+SPLIT_VALID <- 2013
+SPLIT_TEST  <- 2014
+
+# ---- 特征集 ----
+FEAT_BASE <- c("pm25_t", "month")            # M2：当天浓度 + 日历
+FEAT_WX   <- c("TEMP", "DEWP", "PRES", "Iws") # M3 追加的气象变量
+
+# ---- 路径 ----
+DIR_PROCESSED   <- "data/processed"
+DIR_FIGURES     <- "outputs/figures"
+DIR_TABLES      <- "outputs/tables"
+DIR_MODELS      <- "outputs/models"
+DIR_PREDICTIONS <- "outputs/predictions"

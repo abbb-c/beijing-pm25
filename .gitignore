@@ -1,0 +1,23 @@
+# R
+.Rhistory
+.RData
+.Rapp.history
+.Rproj.user/
+
+# renv
+renv/library/
+renv/staging/
+renv/cache/
+
+# 输出中的临时文件
+outputs/logs/*.log
+
+# IDE
+.vs/
+.vscode/
+.idea/
+
+# 系统
+.DS_Store
+Thumbs.db
+desktop.ini
