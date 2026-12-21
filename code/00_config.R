@@ -17,8 +17,8 @@ SPLIT_VALID <- 2013
 SPLIT_TEST  <- 2014
 
 # ---- 特征集 ----
-FEAT_BASE <- c("pm25_t", "month")            # M2：当天浓度 + 日历
-FEAT_WX   <- c("TEMP", "DEWP", "PRES", "Iws") # M3 追加的气象变量
+FEAT_BASE <- c("pm25_today", "month")        # M2：当天浓度 + 月份（建模时按分类变量处理）
+FEAT_WX   <- c("TEMP", "DEWP", "PRES", "Iws") # M3 追加的气象变量（当天逐小时日均）
 
 # ---- 路径 ----
 DIR_PROCESSED   <- "data/processed"
@@ -26,3 +26,4 @@ DIR_FIGURES     <- "outputs/figures"
 DIR_TABLES      <- "outputs/tables"
 DIR_MODELS      <- "outputs/models"
 DIR_PREDICTIONS <- "outputs/predictions"
+DIR_LOGS        <- "outputs/logs"
