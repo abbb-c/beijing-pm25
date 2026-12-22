@@ -19,3 +19,13 @@ Song Chen (2015), [Beijing PM2.5](https://archive.ics.uci.edu/dataset/381/beijin
 ## 小组协作
 
 组员分工待定。项目包含数据处理与探索、浓度回归、预警分类和 Shiny 原型四项工作。
+
+## 运行历史回放原型
+
+首次运行前在 R 中执行 `install.packages("shiny")`。然后在仓库根目录打开 R，运行：
+
+```r
+shiny::runApp("code/app")
+```
+
+选择目标日可查看前一天已知的观测和气象信息。点击「查看目标日实测」后可核对次日日均浓度。第一版开放训练期和验证期，模型预测区等待回归与分类结果接入。
