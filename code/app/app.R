@@ -15,7 +15,7 @@ daily <- read.csv(daily_path, colClasses = c(
 ))
 required <- c("feature_date", "target_date", "split", "pm25_today",
               "valid_hours_today", "pm25_next", "high_pm25_next",
-              "TEMP", "DEWP", "PRES")
+              "TEMP", "DEWP", "PRES", "Iws")
 if (!all(required %in% names(daily)) || anyNA(daily$target_date) ||
     anyDuplicated(daily$target_date)) {
   stop("共享日表的必需字段缺失，或目标日期缺失或重复。")
@@ -133,7 +133,11 @@ server <- function(input, output, session) {
         tags$div(tags$dt("有效观测"), tags$dd(paste(day$valid_hours_today, "小时"))),
         tags$div(tags$dt("平均气温"), tags$dd(paste(format_value(day$TEMP), "°C"))),
         tags$div(tags$dt("平均露点"), tags$dd(paste(format_value(day$DEWP), "°C"))),
-        tags$div(tags$dt("平均气压"), tags$dd(paste(format_value(day$PRES), "hPa")))
+        tags$div(tags$dt("平均气压"), tags$dd(paste(format_value(day$PRES), "hPa"))),
+        tags$div(
+          tags$dt(title = "按当天逐小时 Iws 记录计算的均值", "累积风速日均值"),
+          tags$dd(paste(format_value(day$Iws, 2), "m/s"))
+        )
       )
     )
   })
