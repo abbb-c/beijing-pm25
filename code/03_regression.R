@@ -5,7 +5,7 @@
 # 输入：data/processed/daily_model.csv（issue #1 日表）
 # 输出：outputs/models/reg_*.rds
 #       outputs/predictions/reg_*.csv   列：model, split, target_date, y_true, y_pred
-#       outputs/predictions/reg_replay.csv  Shiny 回放接口（含 M1–M6）
+#       outputs/predictions/reg_replay.csv  Shiny 回放接口（含 M1–M7）
 #       docs/examples/reg_replay_example.csv  验证集选定模型接口样例
 #       outputs/tables/reg_compare.csv  MAE / RMSE / R²
 #       outputs/figures/reg_resid_*.png 残差与拟合值、ACF
@@ -17,6 +17,7 @@
 #   M4  M3 + NW/NE/SE 风向占比（cv 为参照）
 #   M5  M4 + rain_acc_hours_max
 #   M6  M4 + snow_acc_hours_max
+#   M7  M4 + rain_acc_hours_max + snow_acc_hours_max
 #
 # 诊断必须包含：VIF、残差 vs 拟合值、残差 ACF、Cook 距离、系数 95% 区间
 # 依赖：00_config.R、data/processed/daily_model.csv
@@ -208,7 +209,8 @@ run_regression <- function() {
     M3 = fit_log_model("M3", original_features, train),
     M4 = fit_log_model("M4", wind_features, train),
     M5 = fit_log_model("M5", c(wind_features, FEAT_RAIN), train),
-    M6 = fit_log_model("M6", c(wind_features, FEAT_SNOW), train)
+    M6 = fit_log_model("M6", c(wind_features, FEAT_SNOW), train),
+    M7 = fit_log_model("M7", c(wind_features, FEAT_RAIN, FEAT_SNOW), train)
   )
 
   predictions <- lapply(models, function(model) {
