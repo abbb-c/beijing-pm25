@@ -17,6 +17,9 @@ SPLIT_TEST  <- 2014
 # ---- 特征集 ----
 FEAT_BASE <- c("pm25_today", "month")        # M2：当天浓度 + 月份（建模时按分类变量处理）
 FEAT_WX   <- c("TEMP", "DEWP", "PRES", "Iws") # M3 追加的气象变量（当天逐小时日均）
+FEAT_WIND <- c("wind_nw_share", "wind_ne_share", "wind_se_share", "wind_cv_share")
+FEAT_RAIN <- "rain_acc_hours_max"            # 当天 Ir 最大累计读数
+FEAT_SNOW <- "snow_acc_hours_max"            # 当天 Is 最大累计读数
 
 # ---- 路径 ----
 DIR_PROCESSED   <- "data/processed"
