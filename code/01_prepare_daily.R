@@ -8,11 +8,14 @@
 #   date         自然日（YYYY-MM-DD）
 #   valid_hours  当日有效 pm2.5 小时数
 #   pm25         当日 PM2.5 日均浓度；valid_hours < MIN_HOURS 时为 NA（保留该行，供 EDA 统计缺失）
-#   TEMP, DEWP, PRES, Iws  当日逐小时气象的日均值（原始气象无缺失）
+#   TEMP, DEWP, PRES, Iws  当日逐小时气象的日均值
+#   wind_nw_share, wind_ne_share, wind_se_share, wind_cv_share  当日各风向小时占比（0-1，四列之和为 1）
+#   rain_acc_hours_max  当日观测到的 Ir 最大累计读数（不是当天实际降雨小时数，可能含跨日累积）
+#   snow_acc_hours_max  当日观测到的 Is 最大累计读数（不是当天实际降雪小时数，可能含跨日累积）
 #
 # daily_model.csv（日表）列说明：
 #   feature_date        当天特征日期 t（YYYY-MM-DD）
-#   target_date         预测对象日期 t+1（恰好晚一天）
+#   target_date         预测对象日期 t+1
 #   split               按 target_date 年份：train(2010-2012) / validation(2013) / test(2014)
 #   pm25_today          当天 PM2.5 日均浓度
 #   valid_hours_today   当天有效 pm2.5 小时数
@@ -22,8 +25,10 @@
 #   high150_pm25_next   目标日是否 > TH_EXTRA（150）：1 / 0（C3 敏感性口径）
 #   month               当天月份（1-12，建模时按分类变量处理）
 #   TEMP, DEWP, PRES, Iws  当天逐小时气象的日均值（预测时已知）
+#   wind_nw_share, wind_ne_share, wind_se_share, wind_cv_share  当天各风向小时占比（预测时已知）
+#   rain_acc_hours_max, snow_acc_hours_max  当天 Ir / Is 的最大累计读数（预测时已知，可能含跨日累积）
 #
-# 规则：特征日与目标日都必须满足 valid_hours >= MIN_HOURS（20），否则该样本整体剔除；
+# 规则：特征日与目标日都必须满足 valid_hours >= MIN_HOURS，否则该样本整体剔除；
 #       目标日缺失/无效时不得跨天配对。
 # 依赖：00_config.R
 
@@ -72,6 +77,14 @@ daily_all <- data.frame(
   DEWP        = vapply(by_date, function(d) mean(d$DEWP, na.rm = TRUE), numeric(1), USE.NAMES = FALSE),
   PRES        = vapply(by_date, function(d) mean(d$PRES, na.rm = TRUE), numeric(1), USE.NAMES = FALSE),
   Iws         = vapply(by_date, function(d) mean(d$Iws,  na.rm = TRUE), numeric(1), USE.NAMES = FALSE),
+  # 风向：各方向小时数占当天 24 小时的比例
+  wind_nw_share = vapply(by_date, function(d) mean(d$cbwd == "NW"), numeric(1), USE.NAMES = FALSE),
+  wind_ne_share = vapply(by_date, function(d) mean(d$cbwd == "NE"), numeric(1), USE.NAMES = FALSE),
+  wind_se_share = vapply(by_date, function(d) mean(d$cbwd == "SE"), numeric(1), USE.NAMES = FALSE),
+  wind_cv_share = vapply(by_date, function(d) mean(d$cbwd == "cv"), numeric(1), USE.NAMES = FALSE),
+  # 降雨 / 降雪：当天累计小时数读数的最大值（不是毫米降水量，可能含跨日累积）
+  rain_acc_hours_max = vapply(by_date, function(d) max(d$Ir), integer(1), USE.NAMES = FALSE),
+  snow_acc_hours_max = vapply(by_date, function(d) max(d$Is), integer(1), USE.NAMES = FALSE),
   row.names   = NULL
 )
 
@@ -87,7 +100,13 @@ today <- data.frame(
   TEMP              = daily_all$TEMP,
   DEWP              = daily_all$DEWP,
   PRES              = daily_all$PRES,
-  Iws               = daily_all$Iws
+  Iws               = daily_all$Iws,
+  wind_nw_share     = daily_all$wind_nw_share,
+  wind_ne_share     = daily_all$wind_ne_share,
+  wind_se_share     = daily_all$wind_se_share,
+  wind_cv_share     = daily_all$wind_cv_share,
+  rain_acc_hours_max = daily_all$rain_acc_hours_max,
+  snow_acc_hours_max = daily_all$snow_acc_hours_max
 )
 today$target_date <- today$feature_date + 1L
 
@@ -127,7 +146,9 @@ daily_model <- daily_model[, c(
   "feature_date", "target_date", "split",
   "pm25_today", "valid_hours_today", "valid_hours_target",
   "pm25_next", "high_pm25_next", "high150_pm25_next",
-  "month", "TEMP", "DEWP", "PRES", "Iws"
+  "month", "TEMP", "DEWP", "PRES", "Iws",
+  "wind_nw_share", "wind_ne_share", "wind_se_share", "wind_cv_share",
+  "rain_acc_hours_max", "snow_acc_hours_max"
 )]
 rownames(daily_model) <- NULL
 
@@ -141,15 +162,30 @@ split_n      <- as.integer(table(split_f))
 split_pos60  <- as.integer(tapply(daily_model$high_pm25_next,    split_f, sum))
 split_pos150 <- as.integer(tapply(daily_model$high150_pm25_next, split_f, sum))
 
+wind_cols <- c("wind_nw_share", "wind_ne_share", "wind_se_share", "wind_cv_share")
+precip_cols <- c("rain_acc_hours_max", "snow_acc_hours_max")
+
 stopifnot(
   !anyDuplicated(daily_all$date),
   all(is.na(daily_all$pm25) == (daily_all$valid_hours < MIN_HOURS)),
+  # 新增气象候选字段：无缺失、占比在 0-1 且和为 1、降雨/降雪读数为非负整数
+  !anyNA(daily_all[, c(wind_cols, precip_cols)]),
+  all(as.matrix(daily_all[, wind_cols]) >= 0 & as.matrix(daily_all[, wind_cols]) <= 1),
+  all(abs(rowSums(daily_all[, wind_cols]) - 1) < 1e-9),
+  all(daily_all$rain_acc_hours_max >= 0L),
+  all(daily_all$snow_acc_hours_max >= 0L),
   # 日表：无重复特征日、严格相邻一天、划分与标签合法
   !anyDuplicated(daily_model$feature_date),
   all(as.integer(daily_model$target_date - daily_model$feature_date) == 1L),
   all(daily_model$split %in% split_levels),
   all(!is.na(daily_model$high_pm25_next)    & daily_model$high_pm25_next    %in% c(0L, 1L)),
-  all(!is.na(daily_model$high150_pm25_next) & daily_model$high150_pm25_next %in% c(0L, 1L))
+  all(!is.na(daily_model$high150_pm25_next) & daily_model$high150_pm25_next %in% c(0L, 1L)),
+  # 日表新增字段无缺失，且与特征日在 daily_all 中的值一致
+  !anyNA(daily_model[, c(wind_cols, precip_cols)]),
+  all(daily_model[, wind_cols] ==
+        daily_all[match(daily_model$feature_date, daily_all$date), wind_cols]),
+  all(daily_model[, precip_cols] ==
+        daily_all[match(daily_model$feature_date, daily_all$date), precip_cols])
 )
 
 # ============================================================
