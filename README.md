@@ -20,6 +20,16 @@ Song Chen (2015), [Beijing PM2.5](https://archive.ics.uci.edu/dataset/381/beijin
 
 组员分工待定。项目包含数据处理与探索、浓度回归、预警分类和 Shiny 原型四项工作。
 
+## 复现 EDA
+
+首次运行前在 R 中执行 `install.packages(c("ggplot2", "scales", "gridExtra"))`，然后在仓库根目录运行：
+
+```sh
+Rscript code/02_eda.R
+```
+
+脚本会生成 `outputs/figures/eda_*.png`、`outputs/tables/desc_*.csv` 和 `docs/eda_findings.md`。`code/run_all.R` 也会自动调用该脚本，因此完整复现前需安装上述三个包。
+
 ## 运行历史回放原型
 
 首次运行前在 R 中执行 `install.packages("shiny")`。然后在仓库根目录打开 R，运行：
