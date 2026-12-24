@@ -28,4 +28,16 @@ Song Chen (2015), [Beijing PM2.5](https://archive.ics.uci.edu/dataset/381/beijin
 shiny::runApp("code/app")
 ```
 
-选择目标日可查看前一天已知的观测和气象信息。点击「查看目标日实测」后可核对次日日均浓度。第一版开放训练期和验证期，模型预测区等待回归与分类结果接入。
+选择目标日可查看前一天的观测、次日预测浓度、高浓度概率和预警状态。点击「查看实测」后可对照次日实测。页面开放训练期和验证期的日期，并读取仓库中的逐日预测与选定阈值。
+
+回归回放优先读取 [PR #11](https://github.com/abbb-c/beijing-pm25/pull/11) 的 M8 预测。预测表尚无 M8 时使用 M7。选定模型缺少某个日期的预测时，页面显示「暂无预测」。
+
+如需重新生成回放数据，先在 R 中执行 `install.packages("pROC")`，再从仓库根目录运行：
+
+```sh
+Rscript code/01_prepare_daily.R
+Rscript code/03_regression.R
+Rscript code/04_classification.R
+```
+
+重新启动 Shiny 后会读取生成的文件。以上流程用于训练期和验证期，2014 年最终测试待全组冻结方案后单独运行。

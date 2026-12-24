@@ -21,6 +21,11 @@ FEAT_WIND <- c("wind_nw_share", "wind_ne_share", "wind_se_share", "wind_cv_share
 FEAT_RAIN <- "rain_acc_hours_max"            # 当天 Ir 最大累计读数
 FEAT_SNOW <- "snow_acc_hours_max"            # 当天 Is 最大累计读数
 
+# ---- Shiny 回放 ----
+REPLAY_REG_MODEL <- "M8"  # 优先使用的回归候选
+REPLAY_REG_FALLBACK <- "M7"  # M8 尚未交付到预测文件时沿用 M7
+REPLAY_CLF_MODEL <- "C2"  # 次日 PM2.5 > TH_MAIN 的分类模型
+
 # ---- 路径 ----
 DIR_PROCESSED   <- "data/processed"
 DIR_FIGURES     <- "outputs/figures"
