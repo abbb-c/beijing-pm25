@@ -73,3 +73,31 @@ M1–M3 保留原有定义。M4–M7 沿用 M3 的对数响应和 Duan smearing 
 - 回放文件仍为 [reg_replay.csv](../outputs/predictions/reg_replay.csv)，四列接口保持一致，包含 M1–M7 共 9,198 条训练与验证预测。D 默认筛选 `model == "M7"`，按 `target_date` 和 `split` 与分类结果匹配。评估使用 `outputs/predictions/reg_m1.csv` 至 `reg_m7.csv` 中的实测与预测值。
 - [最新接口样例](examples/reg_replay_example.csv) 仍使用 2013-01-01、2013-01-02、2013-01-03，M7 预测分别为 81.42、34.29、43.71 μg/m³。
 - 回归脚本 SHA-256：`939b1bcd7e38dd3989043416c872b8757e033c65c227752f3916d6600735aad3`；配置文件 SHA-256：`c1ccc32b79dbfee524da22446308782a579142a541a107d4704d9a416fa8d3ed`。全组冻结版本和报警概率阈值待 C/D 确认，之后单独执行 2014 年最终测试。
+
+## C 分类交付与冻结候选（2026-12-24）
+
+全组冻结待确认；当前交付只覆盖 2010–2012 训练集（957 行）和 2013 验证集（357 行），2014 测试集（350 行）尚未运行评估，待冻结确认并打标签后才开启 `RUN_TEST <- TRUE`。
+
+- **C1（基准，>60 μg/m³）**：`pm25_today + 月份`，AUC 0.672，PR-AUC 0.793，Brier 0.210，阈值 0.50，验证集精确率 0.701、召回率 0.837、F1 0.763。
+- **C2（主模型，>60 μg/m³）**：C1 + 四个气象日均值 + `wind_nw_share`、`wind_ne_share`、`wind_se_share` + `rain_acc_hours_max`、`snow_acc_hours_max`；AUC 0.830，PR-AUC 0.896，Brier 0.157，阈值 0.60，验证集精确率 0.825、召回率 0.811、F1 0.818、lift 1.265。
+- **C3（重污染敏感性，>150 μg/m³）**：特征同 C2；AUC 0.824，PR-AUC 0.522，Brier 0.133，阈值 0.17，验证集精确率 0.394、召回率 0.824、F1 0.533、lift 1.899。
+- 前三列风向占比进入模型，`wind_cv_share` 作为参照类别不进入公式（四列占比之和为 1，全放会完全共线）；雨雪字段取当天 `Ir` / `Is` 最大累计读数，不是毫米降水量，可能含跨日累积。
+- 阈值规则为 validation 上 `recall ≥ 0.80` 下取精确率最高（并列取召回率更高）；0.5 阈值参照：C2 精确率 0.791、召回率 0.876、F1 0.831、报警率 72.3%；C3 精确率 0.543、召回率 0.338。
+- C2/C3 与 B 的最新回归候选 M7 使用相同的新增气象特征，便于按相同特征集对照回归和分类结果。
+- 本地脚本 `code/04_classification.R` 的 SHA-256 为 `390e7fd40a9acbbf38fcd576803dc1696ae666c667b4787171d818c2b9898088`。全组冻结的 Git 标签待确认。
+
+在仓库根目录运行 `Rscript code/04_classification.R`，使用 `data/processed/daily_model.csv` 重新生成交付文件。
+
+| 用途 | 路径 |
+|---|---|
+| 分类预测（C1/C2/C3，仅 train + validation） | [outputs/predictions/](../outputs/predictions/) 下的 `clf_c1.csv`、`clf_c2.csv`、`clf_c3.csv` |
+| 阈值扫描明细 | [clf_threshold.csv](../outputs/tables/clf_threshold.csv) |
+| 分类指标 | [clf_metrics.csv](../outputs/tables/clf_metrics.csv) |
+| 校准分箱 | [clf_calibration.csv](../outputs/tables/clf_calibration.csv) |
+| 系数与 OR | [clf_coef_or.csv](../outputs/tables/clf_coef_or.csv) |
+| 概率场景表 | [clf_scenario.csv](../outputs/tables/clf_scenario.csv) |
+| ROC / PR 图 | [clf_roc_pr.png](../outputs/figures/clf_roc_pr.png) |
+| 校准图 | [clf_calibration.png](../outputs/figures/clf_calibration.png) |
+| 阈值—指标图 | [clf_threshold.png](../outputs/figures/clf_threshold.png) |
+
+预测文件列为 `model, split, target_date, y_true, y_prob`，日期为 YYYY-MM-DD；与回归结果可按 `target_date` 和 `split` 对齐。方案冻结并打标签后，将脚本中的 `RUN_TEST <- FALSE` 改为 `TRUE` 再运行一次，即可补出 test 集预测和指标。

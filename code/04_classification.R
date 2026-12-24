@@ -1,17 +1,624 @@
 # 04_classification.R
-# 负责人：C
-# 职责：分类建模与报警阈值选择。默认只输出 train/validation 结果，测试集需方案冻结后单独运行。
 # 输入：data/processed/daily_model.csv（issue #1 日表）
-# 输出：outputs/models/clf_*.rds
-#       outputs/predictions/clf_*.csv   列：model, split, target_date, y_true, y_prob
-#       outputs/tables/clf_threshold.csv 各候选阈值下的 precision / recall / F1 / 误报数
-#       outputs/figures/clf_roc_pr.png、clf_calibration.png
-#
+# 依赖：00_config.R、data/processed/daily_model.csv、pROC
+
 # 模型：
-#   C1  logit(high_pm25_next)   ~ pm25_today + 月份           （基准）
-#   C2  logit(high_pm25_next)   ~ pm25_today + 月份 + 气象     （主模型）
-#   C3  logit(high150_pm25_next) ~ pm25_today + 月份 + 气象    （敏感性：重污染口径）
-#
-# 阈值规则：只在 validation 集上选，按 F1 最大；并列时取召回率更高者；选定后锁定并在 frozen.md 记录。
-# 注意：主阈值 60 下阳性率约 63%，属高基线率，报告须同时给出 lift 与误报数，不用 accuracy。
-# 依赖：00_config.R、data/processed/daily_model.csv
+#   C1  logit(high_pm25_next)    ~ pm25_today + 月份            （基准：当天浓度 + 日历）
+#   C2  logit(high_pm25_next)    ~ pm25_today + 月份 + 气象 + 风向 + 雨雪候选（主模型）
+#   C3  logit(high150_pm25_next) ~ pm25_today + 月份 + 气象 + 风向 + 雨雪候选（敏感性：重污染口径）
+#   注：风向使用 NW/NE/SE 三个小时占比，wind_cv_share 作为参照类别不进入公式；
+#       四列风向占比之和为 1，若全部进入会产生完全共线性。
+# 拟合方式：标准二元 Logistic 回归（glm, family = binomial），不做正则化、不加类别权重。
+# 输出：
+#   outputs/models/clf_c1.rds / clf_c2.rds / clf_c3.rds
+#       列表：model = glm 对象；另含 outcome、formula、features、threshold 等元数据
+#   outputs/predictions/clf_c1.csv / clf_c2.csv / clf_c3.csv
+#       列：model, split, target_date, y_true, y_prob
+#   outputs/tables/clf_threshold.csv      验证集阈值扫描明细（含 selected 标记）
+#   outputs/tables/clf_metrics.csv        各模型 × 各 split 的判别 / 阈值指标
+#   outputs/tables/clf_calibration.csv    验证集校准分箱
+#   outputs/tables/clf_coef_or.csv        系数、OR 及 95% Wald 置信区间
+#   outputs/tables/clf_scenario.csv       概率场景表（月份 × 当天浓度分位）
+#   outputs/figures/clf_roc_pr.png        ROC / PR 曲线
+#   outputs/figures/clf_calibration.png   校准曲线
+#   outputs/figures/clf_threshold.png     阈值—指标曲线
+
+# ============================================================
+# 0. 加载配置、检查运行环境
+# ============================================================
+if (!exists("MIN_HOURS")) {
+  source("code/00_config.R")
+}
+
+MODEL_FILE <- file.path(DIR_PROCESSED, "daily_model.csv")
+if (!file.exists(MODEL_FILE)) {
+  stop("找不到日表：", MODEL_FILE,
+       "\n请先在仓库根目录运行：Rscript code/01_prepare_daily.R")
+}
+
+for (d in c(DIR_MODELS, DIR_PREDICTIONS, DIR_TABLES, DIR_FIGURES)) {
+  dir.create(d, recursive = TRUE, showWarnings = FALSE)
+}
+
+suppressPackageStartupMessages(library(pROC))
+
+# ---- 本脚本的可调开关 ----
+# 测试集开关：方案冻结并写入 docs/frozen.md 之前必须保持 FALSE。
+RUN_TEST <- FALSE
+# 阈值规则："f1"或 "recall80"（召回率 >= MIN_RECALL 下取精确率最高）。
+THRESHOLD_RULE <- "recall80"
+MIN_RECALL <- 0.80
+THRESHOLD_GRID <- seq(0.01, 0.99, by = 0.01)
+
+# ============================================================
+# 1. 读取日表并核对数据契约
+#    目的：在建模前确认列名、样本量、日期配对、划分与标签都符合 01 的口径；
+#          任何一项不通过就直接停止，避免用错数据继续算。
+# ============================================================
+dat <- read.csv(MODEL_FILE, stringsAsFactors = FALSE)
+
+need_cols <- c(
+  "feature_date", "target_date", "split",
+  "pm25_today", "valid_hours_today", "valid_hours_target",
+  "pm25_next", "high_pm25_next", "high150_pm25_next",
+  "month", "TEMP", "DEWP", "PRES", "Iws",
+  "wind_nw_share", "wind_ne_share", "wind_se_share", "wind_cv_share",
+  "rain_acc_hours_max", "snow_acc_hours_max"
+)
+stopifnot(
+  all(need_cols %in% names(dat)),
+  !anyNA(dat[, need_cols])
+)
+
+dat$feature_date <- as.Date(dat$feature_date)
+dat$target_date  <- as.Date(dat$target_date)
+
+expected_split <- ifelse(
+  as.integer(format(dat$target_date, "%Y")) %in% SPLIT_TRAIN, "train",
+  ifelse(as.integer(format(dat$target_date, "%Y")) == SPLIT_VALID, "validation",
+         ifelse(as.integer(format(dat$target_date, "%Y")) == SPLIT_TEST, "test", NA_character_))
+)
+
+stopifnot(
+  all(as.integer(dat$target_date - dat$feature_date) == 1L),          # 必须恰好晚一天
+  !anyDuplicated(dat$feature_date),                                   # 特征日不重复
+  all(dat$split %in% c("train", "validation", "test")),
+  all(dat$split == expected_split),                                   # 划分严格按目标日年份
+  all(dat$high_pm25_next    == as.integer(dat$pm25_next > TH_MAIN)),  # 标签与阈值一致
+  all(dat$high150_pm25_next == as.integer(dat$pm25_next > TH_EXTRA)),
+  all(dat$valid_hours_today  >= MIN_HOURS),                           # 有效小时门槛
+  all(dat$valid_hours_target >= MIN_HOURS),
+  all(dat$month == as.integer(format(dat$feature_date, "%m")))
+)
+
+win_cols <- c("wind_nw_share", "wind_ne_share", "wind_se_share", "wind_cv_share")
+stopifnot(
+  all(as.matrix(dat[, win_cols]) >= 0 & as.matrix(dat[, win_cols]) <= 1),  # 风向占比范围
+  all(abs(rowSums(dat[, win_cols]) - 1) < 1e-9),                             # 四风向占比和为 1
+  all(dat$rain_acc_hours_max >= 0),                                          # 雨/雪累计读数非负
+  all(dat$snow_acc_hours_max >= 0)
+)
+
+if (!RUN_TEST && any(dat$split == "test")) {
+  message("提示：RUN_TEST = FALSE，脚本不会读取或评估 test 集结果。")
+}
+
+# ============================================================
+# 2. 特征准备与防泄漏
+#    特征白名单只含预测时已知的字段；次日浓度、标签、次日有效小时数都不得进入模型。
+#    月份按分类变量处理（factor 1..12），基准水平为 1 月。
+#    新增：
+#      - 风向：wind_nw_share / wind_ne_share / wind_se_share 进入模型，
+#              wind_cv_share 作为参照类别不进入公式（四列之和为 1，全放会共线）
+#      - 雨雪：rain_acc_hours_max / snow_acc_hours_max 为当天 Ir / Is 最大累计读数，
+#              是候选天气字段，预测时已知；原始字段不是毫米降水量，解读时需注意口径
+# ============================================================
+FEAT_WHITELIST <- c(
+  "pm25_today", "month", "TEMP", "DEWP", "PRES", "Iws",
+  "wind_nw_share", "wind_ne_share", "wind_se_share", "wind_cv_share",
+  "rain_acc_hours_max", "snow_acc_hours_max"
+)
+FORBIDDEN      <- c("pm25_next", "high_pm25_next", "high150_pm25_next",
+                    "valid_hours_target", "valid_hours_today")
+
+FEAT_WIND   <- c("wind_nw_share", "wind_ne_share", "wind_se_share")
+FEAT_PRECIP <- c("rain_acc_hours_max", "snow_acc_hours_max")
+model_features <- list(
+  C1 = c("pm25_today", "month"),
+  C2 = c("pm25_today", "month", "TEMP", "DEWP", "PRES", "Iws", FEAT_WIND, FEAT_PRECIP),
+  C3 = c("pm25_today", "month", "TEMP", "DEWP", "PRES", "Iws", FEAT_WIND, FEAT_PRECIP)
+)
+
+stopifnot(
+  all(vapply(model_features, function(f) all(f %in% FEAT_WHITELIST), logical(1))),
+  length(intersect(unlist(model_features), FORBIDDEN)) == 0
+)
+
+dat$month_f <- factor(dat$month, levels = 1:12)
+
+# ============================================================
+# 3. 模型定义与拟合
+#    全部使用标准逻辑回归，只在 train 集拟合。
+# ============================================================
+formulas <- list(
+  C1 = high_pm25_next    ~ pm25_today + month_f,
+  C2 = high_pm25_next    ~ pm25_today + month_f + TEMP + DEWP + PRES + Iws +
+                           wind_nw_share + wind_ne_share + wind_se_share +
+                           rain_acc_hours_max + snow_acc_hours_max,
+  C3 = high150_pm25_next ~ pm25_today + month_f + TEMP + DEWP + PRES + Iws +
+                           wind_nw_share + wind_ne_share + wind_se_share +
+                           rain_acc_hours_max + snow_acc_hours_max
+)
+outcomes <- c(
+  C1 = "high_pm25_next",
+  C2 = "high_pm25_next",
+  C3 = "high150_pm25_next"
+)
+model_ids <- names(formulas)
+
+train_dat <- dat[dat$split == "train", ]
+stopifnot(nrow(train_dat) > 0)
+
+mods <- lapply(model_ids, function(id) {
+  fit <- glm(formulas[[id]], data = train_dat, family = binomial())
+  if (!fit$converged) warning("模型 ", id, " 未收敛，请检查")
+  fit
+})
+names(mods) <- model_ids
+
+# ============================================================
+# 4. 预测：训练集 + 验证集（测试集仅在冻结后开启）
+#    不查看测试集时，连预测也不生成，避免无意中泄露最终结果。
+# ============================================================
+incl_splits <- c("train", "validation")
+if (RUN_TEST) incl_splits <- c(incl_splits, "test")
+
+pred_dat <- dat[dat$split %in% incl_splits, ]
+
+preds <- lapply(model_ids, function(id) {
+  d <- pred_dat
+  d$y_prob <- predict(mods[[id]], newdata = d, type = "response")
+  d$y_true <- d[[outcomes[[id]]]]
+  out <- data.frame(
+    model       = id,
+    split       = d$split,
+    target_date = format(d$target_date, "%Y-%m-%d"),
+    y_true      = as.integer(d$y_true),
+    y_prob      = as.numeric(d$y_prob),
+    stringsAsFactors = FALSE
+  )
+  out <- out[order(out$target_date), ]
+  rownames(out) <- NULL
+  out
+})
+names(preds) <- model_ids
+
+# ============================================================
+# 5. 阈值扫描与选择
+#    只在 validation 集上扫描；每个模型独立选阈值。
+#    选中行用 selected = 1 标记，供 frozen.md 记录后锁定。
+# ============================================================
+conf_stats <- function(y, p, thr) {
+  pred <- as.integer(p >= thr)
+  tp <- sum(pred == 1L & y == 1L)
+  fp <- sum(pred == 1L & y == 0L)
+  fn <- sum(pred == 0L & y == 1L)
+  tn <- sum(pred == 0L & y == 0L)
+
+  precision <- if (tp + fp > 0) tp / (tp + fp) else NA_real_
+  recall    <- if (tp + fn > 0) tp / (tp + fn) else NA_real_
+  f1        <- if (!is.na(precision) && !is.na(recall) && (precision + recall) > 0) {
+    2 * precision * recall / (precision + recall)
+  } else NA_real_
+  specificity <- if (tn + fp > 0) tn / (tn + fp) else NA_real_
+  fpr         <- if (tn + fp > 0) fp / (tn + fp) else NA_real_
+  prevalence  <- mean(y == 1L)
+  alert_rate  <- (tp + fp) / length(y)
+  lift        <- if (!is.na(precision) && prevalence > 0) precision / prevalence else NA_real_
+
+  c(tp = tp, fp = fp, fn = fn, tn = tn,
+    precision = precision, recall = recall, f1 = f1,
+    specificity = specificity, fpr = fpr,
+    alert_rate = alert_rate, lift = lift)
+}
+
+scan_threshold <- function(y, p, grid) {
+  rows <- lapply(grid, function(th) {
+    s <- conf_stats(y, p, th)
+    data.frame(
+      threshold = th,
+      tp = as.integer(s[["tp"]]), fp = as.integer(s[["fp"]]),
+      fn = as.integer(s[["fn"]]), tn = as.integer(s[["tn"]]),
+      precision = s[["precision"]], recall = s[["recall"]],
+      f1 = s[["f1"]], specificity = s[["specificity"]], fpr = s[["fpr"]],
+      alert_rate = s[["alert_rate"]], lift = s[["lift"]],
+      stringsAsFactors = FALSE
+    )
+  })
+  do.call(rbind, rows)
+}
+
+# 选择规则：f1 = F1 最大，并列取召回率更高；recall80 = 召回率 >= MIN_RECALL 下取精确率最高
+pick_threshold <- function(tab, rule = "f1", min_recall = 0.80) {
+  if (rule == "recall80") {
+    cand <- which(!is.na(tab$precision) & !is.na(tab$recall) & tab$recall >= min_recall)
+    if (length(cand) == 0) stop("没有阈值满足 recall >= ", min_recall)
+    cand[order(-tab$precision[cand], -tab$recall[cand], -tab$threshold[cand])][1]
+  } else {
+    cand <- which(!is.na(tab$f1) & !is.na(tab$precision) & !is.na(tab$recall))
+    cand[order(-tab$f1[cand], -tab$recall[cand], -tab$threshold[cand])][1]
+  }
+}
+
+threshold_tables <- list()
+selected_thresholds <- list()
+
+for (id in model_ids) {
+  val <- preds[[id]][preds[[id]]$split == "validation", ]
+  tab <- scan_threshold(val$y_true, val$y_prob, THRESHOLD_GRID)
+  tab$model <- id
+
+  sel_idx <- pick_threshold(tab, rule = THRESHOLD_RULE, min_recall = MIN_RECALL)
+  tab$selected <- 0L
+  tab$selected[sel_idx] <- 1L
+
+  threshold_tables[[id]] <- tab
+  selected_thresholds[[id]] <- tab[sel_idx, ]
+}
+
+threshold_all <- do.call(rbind, threshold_tables)
+threshold_all <- threshold_all[, c("model", "threshold", "selected",
+                                   "tp", "fp", "fn", "tn",
+                                   "precision", "recall", "f1",
+                                   "specificity", "fpr", "alert_rate", "lift")]
+rownames(threshold_all) <- NULL
+
+# ============================================================
+# 6. 判别与阈值指标
+#    AUC / PR-AUC / Brier 与选定阈值下的混淆矩阵、精确率、召回率、lift。
+#    同时输出 0.5 作为参照，便于说明阈值选择的效果。
+# ============================================================
+pr_points <- function(y, p) {
+  ord <- order(p, decreasing = TRUE)
+  y <- y[ord]
+  p <- p[ord]
+  tp <- cumsum(y == 1L)
+  fp <- cumsum(y == 0L)
+  data.frame(
+    recall    = tp / sum(y == 1L),
+    precision = tp / (tp + fp)
+  )
+}
+
+pr_auc_ap <- function(y, p) {
+  pts <- pr_points(y, p)
+  sum(diff(c(0, pts$recall)) * pts$precision)
+}
+
+auc_roc <- function(y, p) {
+  as.numeric(auc(roc(y, p, levels = c(0, 1), direction = "<", quiet = TRUE)))
+}
+
+metric_rows <- list()
+for (id in model_ids) {
+  sel <- selected_thresholds[[id]]
+  for (sp in unique(preds[[id]]$split)) {
+    dsub <- preds[[id]][preds[[id]]$split == sp, ]
+    y <- dsub$y_true
+    p <- dsub$y_prob
+
+    s_sel <- conf_stats(y, p, sel$threshold)
+    s_05  <- conf_stats(y, p, 0.50)
+
+    metric_rows[[length(metric_rows) + 1L]] <- data.frame(
+      model       = id,
+      outcome     = outcomes[[id]],
+      split       = sp,
+      n           = nrow(dsub),
+      positives   = sum(y == 1L),
+      prevalence  = mean(y == 1L),
+      auc         = auc_roc(y, p),
+      pr_auc      = pr_auc_ap(y, p),
+      brier       = mean((p - y)^2),
+      threshold   = sel$threshold,
+      precision   = s_sel[["precision"]],
+      recall      = s_sel[["recall"]],
+      f1          = s_sel[["f1"]],
+      specificity = s_sel[["specificity"]],
+      fpr         = s_sel[["fpr"]],
+      alert_rate  = s_sel[["alert_rate"]],
+      lift        = s_sel[["lift"]],
+      tp          = as.integer(s_sel[["tp"]]),
+      fp          = as.integer(s_sel[["fp"]]),
+      fn          = as.integer(s_sel[["fn"]]),
+      tn          = as.integer(s_sel[["tn"]]),
+      precision_05 = s_05[["precision"]],
+      recall_05    = s_05[["recall"]],
+      f1_05        = s_05[["f1"]],
+      alert_rate_05 = s_05[["alert_rate"]],
+      stringsAsFactors = FALSE
+    )
+  }
+}
+metrics <- do.call(rbind, metric_rows)
+rownames(metrics) <- NULL
+
+# ============================================================
+# 7. 校准分箱（validation）
+#    按预测概率的十分位分箱，比较平均预测概率与实际发生率，用于画校准曲线。
+# ============================================================
+calibration_table <- function(y, p, bins = 10) {
+  br <- unique(quantile(p, probs = seq(0, 1, length.out = bins + 1), na.rm = TRUE))
+  if (length(br) < 3) {
+    br <- seq(min(p), max(p), length.out = bins + 1)
+    br <- unique(br)
+  }
+  grp <- cut(p, breaks = br, include.lowest = TRUE)
+  out <- data.frame(
+    n         = as.integer(table(grp)),
+    mean_pred = as.numeric(tapply(p, grp, mean)),
+    obs_rate  = as.numeric(tapply(y, grp, mean)),
+    stringsAsFactors = FALSE
+  )
+  out <- out[out$n > 0, ]
+  out$bin <- seq_len(nrow(out))
+  rownames(out) <- NULL
+  out[, c("bin", "n", "mean_pred", "obs_rate")]
+}
+
+cal_tables <- lapply(model_ids, function(id) {
+  val <- preds[[id]][preds[[id]]$split == "validation", ]
+  cal <- calibration_table(val$y_true, val$y_prob, bins = 10)
+  cal$model <- id
+  cal[, c("model", "bin", "n", "mean_pred", "obs_rate")]
+})
+names(cal_tables) <- model_ids
+calibration_all <- do.call(rbind, cal_tables)
+rownames(calibration_all) <- NULL
+
+# ============================================================
+# 8. 系数与 OR 表
+#    标准 Logistic 系数取 exp 得 OR，Wald 95% CI：exp(β ± 1.96·SE)。
+# ============================================================
+coef_or_table <- function(fit, id) {
+  s <- summary(fit)$coefficients
+  est <- s[, "Estimate"]
+  se  <- s[, "Std. Error"]
+  z   <- est / se
+  out <- data.frame(
+    model       = id,
+    term        = rownames(s),
+    estimate    = est,
+    std_error   = se,
+    or          = exp(est),
+    or_low      = exp(est - qnorm(0.975) * se),
+    or_high     = exp(est + qnorm(0.975) * se),
+    z           = z,
+    p_value     = 2 * pnorm(-abs(z)),
+    stringsAsFactors = FALSE
+  )
+  rownames(out) <- NULL
+  out
+}
+
+coef_or_all <- do.call(rbind, lapply(model_ids, function(id) coef_or_table(mods[[id]], id)))
+rownames(coef_or_all) <- NULL
+
+# ============================================================
+# 9. 概率场景表
+#    固定月份（1 月与 7 月）、气象/风向/雨雪取训练集该月均值，改变当天 PM2.5 浓度，
+#    输出 C2 的次日 >60 概率与 C3 的次日 >150 概率，用于模型解读。
+#    注：wind_cv_share 一并输出用于展示，但不进入模型公式（模型以 cv 为参照）。
+# ============================================================
+wx_cols <- c("TEMP", "DEWP", "PRES", "Iws",
+             "wind_nw_share", "wind_ne_share", "wind_se_share", "wind_cv_share",
+             "rain_acc_hours_max", "snow_acc_hours_max")
+month_means <- aggregate(train_dat[, wx_cols], by = list(month = train_dat$month), FUN = mean)
+pm_vals <- as.numeric(round(quantile(train_dat$pm25_today, probs = c(0.25, 0.50, 0.75, 0.90)), 1))
+
+scen_rows <- list()
+for (m in c(1L, 7L)) {
+  wm <- month_means[month_means$month == m, ]
+  if (nrow(wm) == 0) next
+  for (pv in pm_vals) {
+    nd <- data.frame(
+      pm25_today = pv,
+      month_f    = factor(m, levels = 1:12),
+      TEMP       = wm$TEMP,
+      DEWP       = wm$DEWP,
+      PRES       = wm$PRES,
+      Iws        = wm$Iws,
+      wind_nw_share = wm$wind_nw_share,
+      wind_ne_share = wm$wind_ne_share,
+      wind_se_share = wm$wind_se_share,
+      wind_cv_share = wm$wind_cv_share,
+      rain_acc_hours_max = wm$rain_acc_hours_max,
+      snow_acc_hours_max = wm$snow_acc_hours_max
+    )
+    p60  <- predict(mods[["C2"]], newdata = nd, type = "response")
+    p150 <- predict(mods[["C3"]], newdata = nd, type = "response")
+    scen_rows[[length(scen_rows) + 1L]] <- data.frame(
+      month        = m,
+      pm25_today   = pv,
+      TEMP         = wm$TEMP,
+      DEWP         = wm$DEWP,
+      PRES         = wm$PRES,
+      Iws          = wm$Iws,
+      wind_nw_share = wm$wind_nw_share,
+      wind_ne_share = wm$wind_ne_share,
+      wind_se_share = wm$wind_se_share,
+      wind_cv_share = wm$wind_cv_share,
+      rain_acc_hours_max = wm$rain_acc_hours_max,
+      snow_acc_hours_max = wm$snow_acc_hours_max,
+      prob_high60  = as.numeric(p60),
+      prob_high150 = as.numeric(p150),
+      stringsAsFactors = FALSE
+    )
+  }
+}
+scenario_all <- do.call(rbind, scen_rows)
+rownames(scenario_all) <- NULL
+
+# ============================================================
+# 10. 保存模型与表格
+# ============================================================
+for (id in model_ids) {
+  saveRDS(
+    list(
+      model          = mods[[id]],
+      model_id       = id,
+      outcome        = outcomes[[id]],
+      formula        = formulas[[id]],
+      features       = model_features[[id]],
+      threshold      = selected_thresholds[[id]]$threshold,
+      threshold_rule = THRESHOLD_RULE,
+      train_rows     = nrow(train_dat),
+      validation_rows = sum(dat$split == "validation"),
+      note           = "标准 Logistic 回归（glm binomial），未做正则化/加权；阈值在 validation 上选定"
+    ),
+    file = file.path(DIR_MODELS, paste0("clf_", tolower(id), ".rds"))
+  )
+}
+
+for (id in model_ids) {
+  write.csv(
+    preds[[id]],
+    file = file.path(DIR_PREDICTIONS, paste0("clf_", tolower(id), ".csv")),
+    row.names = FALSE
+  )
+}
+
+write.csv(threshold_all,   file.path(DIR_TABLES, "clf_threshold.csv"),   row.names = FALSE)
+write.csv(metrics,         file.path(DIR_TABLES, "clf_metrics.csv"),     row.names = FALSE)
+write.csv(calibration_all, file.path(DIR_TABLES, "clf_calibration.csv"), row.names = FALSE)
+write.csv(coef_or_all,     file.path(DIR_TABLES, "clf_coef_or.csv"),     row.names = FALSE)
+write.csv(scenario_all,    file.path(DIR_TABLES, "clf_scenario.csv"),    row.names = FALSE)
+
+# ============================================================
+# 11. 绘图
+#     图内使用英文标注，避免 Windows 下中文字体缺失导致乱码。
+# ============================================================
+plot_cols <- c(C1 = "grey", C2 = "orange", C3 = "purple")
+
+# ---- 图 1：ROC 与 PR 曲线（2×2）----
+png(file.path(DIR_FIGURES, "clf_roc_pr.png"), width = 1800, height = 1500, res = 150)
+par(mfrow = c(2, 2), mar = c(4.5, 4.5, 3, 1))
+
+plot_roc_panel <- function(ids, title) {
+  first <- TRUE
+  leg <- character(0)
+  for (id in ids) {
+    dsub <- preds[[id]][preds[[id]]$split == "validation", ]
+    r <- roc(dsub$y_true, dsub$y_prob, levels = c(0, 1), direction = "<", quiet = TRUE)
+    if (first) {
+      plot(1 - r$specificities, r$sensitivities, type = "l",
+           col = plot_cols[[id]], lwd = 2, xlim = c(0, 1), ylim = c(0, 1),
+           xlab = "1 - Specificity", ylab = "Sensitivity", main = title)
+      abline(a = 0, b = 1, lty = 3, col = "grey50")
+      first <- FALSE
+    } else {
+      lines(1 - r$specificities, r$sensitivities, col = plot_cols[[id]], lwd = 2)
+    }
+    leg <- c(leg, sprintf("%s AUC=%.3f", id, as.numeric(auc(r))))
+  }
+  legend("bottomright", legend = leg, col = plot_cols[ids], lwd = 2, bty = "n", cex = 0.9)
+}
+
+plot_pr_panel <- function(ids, title) {
+  first <- TRUE
+  leg <- character(0)
+  prev <- NA_real_
+  for (id in ids) {
+    dsub <- preds[[id]][preds[[id]]$split == "validation", ]
+    # 只取一条曲线；C1/C2 共享同一结果，prev 取该结果在 validation 的阳性率
+    if (is.na(prev)) prev <- mean(dsub$y_true == 1L)
+    pts <- pr_points(dsub$y_true, dsub$y_prob)
+    if (first) {
+      plot(pts$recall, pts$precision, type = "l", col = plot_cols[[id]], lwd = 2,
+           xlim = c(0, 1), ylim = c(0, 1),
+           xlab = "Recall", ylab = "Precision", main = title)
+      abline(h = prev, lty = 2, col = "grey50")
+      first <- FALSE
+    } else {
+      lines(pts$recall, pts$precision, col = plot_cols[[id]], lwd = 2)
+    }
+    leg <- c(leg, sprintf("%s PR-AUC=%.3f", id, pr_auc_ap(dsub$y_true, dsub$y_prob)))
+  }
+  legend("bottomleft", legend = leg, col = plot_cols[ids], lwd = 2, bty = "n", cex = 0.9)
+}
+
+plot_roc_panel(c("C1", "C2"), "ROC: next-day PM2.5 > 60 (validation)")
+plot_pr_panel(c("C1", "C2"), "PR: next-day PM2.5 > 60 (validation)")
+plot_roc_panel(c("C3"), "ROC: next-day PM2.5 > 150 (validation)")
+plot_pr_panel(c("C3"), "PR: next-day PM2.5 > 150 (validation)")
+dev.off()
+
+# ---- 图 2：校准曲线 ----
+png(file.path(DIR_FIGURES, "clf_calibration.png"), width = 1600, height = 750, res = 150)
+par(mfrow = c(1, 2), mar = c(4.5, 4.5, 3, 1))
+
+plot_cal_panel <- function(ids, title) {
+  first <- TRUE
+  leg <- character(0)
+  for (id in ids) {
+    cal <- calibration_all[calibration_all$model == id, ]
+    if (first) {
+      plot(cal$mean_pred, cal$obs_rate, type = "b", pch = 19, lwd = 2,
+           col = plot_cols[[id]], xlim = c(0, 1), ylim = c(0, 1),
+           xlab = "Predicted probability", ylab = "Observed event rate", main = title)
+      abline(a = 0, b = 1, lty = 2, col = "grey50")
+      first <- FALSE
+    } else {
+      lines(cal$mean_pred, cal$obs_rate, type = "b", pch = 19, lwd = 2,
+            col = plot_cols[[id]])
+    }
+    leg <- c(leg, id)
+  }
+  legend("topleft", legend = leg, col = plot_cols[ids], lwd = 2, pch = 19, bty = "n", cex = 0.9)
+}
+plot_cal_panel(c("C1", "C2"), "Calibration: next-day PM2.5 > 60")
+plot_cal_panel(c("C3"), "Calibration: next-day PM2.5 > 150")
+dev.off()
+
+# ---- 图 3：阈值—指标曲线（C2 与 C3）----
+png(file.path(DIR_FIGURES, "clf_threshold.png"), width = 1600, height = 750, res = 150)
+par(mfrow = c(1, 2), mar = c(4.5, 4.5, 3, 1))
+for (id in c("C2", "C3")) {
+  tab <- threshold_all[threshold_all$model == id, ]
+  matplot(tab$threshold, cbind(tab$precision, tab$recall, tab$f1),
+          type = "l", lty = 1, lwd = 2,
+          col = c("#1f77b4", "#2ca02c", "#d62728"), ylim = c(0, 1),
+          xlab = "Probability threshold", ylab = "Metric",
+          main = paste0(id, " threshold scan (validation)"))
+  abline(v = selected_thresholds[[id]]$threshold, lty = 2, col = "black")
+  legend("bottomleft", legend = c("Precision", "Recall", "F1"),
+         col = c("#1f77b4", "#2ca02c", "#d62728"), lwd = 2, bty = "n", cex = 0.9)
+}
+dev.off()
+
+# ============================================================
+# 12. 控制台摘要
+# ============================================================
+cat("\n=== 04_classification.R 运行完成 ===\n")
+cat("样本划分：\n")
+print(table(dat$split))
+cat("\n验证集判别指标：\n")
+print(metrics[metrics$split == "validation",
+              c("model", "outcome", "n", "prevalence", "auc", "pr_auc", "brier",
+                "threshold", "precision", "recall", "f1", "lift", "tp", "fp", "fn", "tn")],
+      row.names = FALSE)
+cat("\n0.5 阈值参照（validation）：\n")
+mval <- metrics[metrics$split == "validation", ]
+print(data.frame(
+  model = mval$model,
+  precision_05 = mval$precision_05,
+  recall_05 = mval$recall_05,
+  f1_05 = mval$f1_05,
+  alert_rate_05 = mval$alert_rate_05
+), row.names = FALSE)
+cat("\n阈值选择规则：", THRESHOLD_RULE,
+    "；C1/C2/C3 选中阈值：",
+    paste(sprintf("%s=%.2f", model_ids, sapply(model_ids, function(id) selected_thresholds[[id]]$threshold)),
+          collapse = ", "), "\n")
+cat("RUN_TEST =", RUN_TEST, "（TRUE 时才会输出 test 指标）\n")
+cat("\n输出文件已写入 outputs/models、outputs/predictions、outputs/tables、outputs/figures\n")
