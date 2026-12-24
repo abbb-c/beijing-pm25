@@ -28,7 +28,8 @@ if (nrow(replay) == 0L) {
   stop("共享日表没有可回放的训练或验证日期。")
 }
 
-read_replay_prediction <- function(path, model, value_column, replay_key, upper = Inf) {
+read_replay_prediction <- function(path, model, value_column, replay_key, upper = Inf,
+                                   fallback_model = NULL) {
   if (!file.exists(path)) {
     return(rep(NA_real_, length(replay_key)))
   }
@@ -37,6 +38,10 @@ read_replay_prediction <- function(path, model, value_column, replay_key, upper 
   predictions <- read.csv(path, colClasses = columns)
   if (!all(names(columns) %in% names(predictions))) {
     stop("预测文件缺少必需字段：", basename(path))
+  }
+  if (!(model %in% predictions$model) && !is.null(fallback_model) &&
+      fallback_model %in% predictions$model) {
+    model <- fallback_model
   }
   predictions <- predictions[predictions$model %in% model, ]
   prediction_key <- paste(predictions$split, predictions$target_date, sep = "/")
@@ -67,7 +72,8 @@ read_alert_threshold <- function(path, model) {
 replay_key <- paste(replay$split, replay$target_date, sep = "/")
 prediction_dir <- file.path(repo_dir, config$DIR_PREDICTIONS)
 replay$reg_prediction <- read_replay_prediction(
-  file.path(prediction_dir, "reg_replay.csv"), config$REPLAY_REG_MODEL, "y_pred", replay_key
+  file.path(prediction_dir, "reg_replay.csv"), config$REPLAY_REG_MODEL, "y_pred", replay_key,
+  fallback_model = config$REPLAY_REG_FALLBACK
 )
 replay$clf_probability <- read_replay_prediction(
   file.path(prediction_dir, paste0("clf_", tolower(config$REPLAY_CLF_MODEL), ".csv")),
