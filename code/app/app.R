@@ -14,7 +14,7 @@ daily <- read.csv(daily_path, colClasses = c(
   feature_date = "character", target_date = "character"
 ))
 required <- c("feature_date", "target_date", "split", "pm25_today",
-              "valid_hours_today", "pm25_next", "high_pm25_next",
+              "pm25_next", "high_pm25_next",
               "TEMP", "DEWP", "PRES", "Iws")
 if (!all(required %in% names(daily)) || anyNA(daily$target_date) ||
     anyDuplicated(daily$target_date)) {
@@ -27,6 +27,56 @@ replay <- replay[order(replay$target_date, decreasing = TRUE), ]
 if (nrow(replay) == 0L) {
   stop("共享日表没有可回放的训练或验证日期。")
 }
+
+read_replay_prediction <- function(path, model, value_column, replay_key, upper = Inf) {
+  if (!file.exists(path)) {
+    return(rep(NA_real_, length(replay_key)))
+  }
+  columns <- c(target_date = "character", split = "character", model = "character",
+               setNames("numeric", value_column))
+  predictions <- read.csv(path, colClasses = columns)
+  if (!all(names(columns) %in% names(predictions))) {
+    stop("预测文件缺少必需字段：", basename(path))
+  }
+  predictions <- predictions[predictions$model %in% model, ]
+  prediction_key <- paste(predictions$split, predictions$target_date, sep = "/")
+  values <- predictions[[value_column]]
+  if (anyNA(predictions[c("split", "target_date")]) || anyDuplicated(prediction_key) ||
+      any(!is.na(values) & (!is.finite(values) | values < 0 | values > upper))) {
+    stop("所选模型存在缺失或重复的日期键，或无效的预测值：", basename(path))
+  }
+  values[match(replay_key, prediction_key)]
+}
+
+read_alert_threshold <- function(path, model) {
+  if (!file.exists(path)) return(NA_real_)
+  thresholds <- read.csv(path, colClasses = c(
+    model = "character", selected = "integer", threshold = "numeric"
+  ))
+  if (!all(c("model", "selected", "threshold") %in% names(thresholds))) {
+    stop("报警阈值文件缺少必需字段：", basename(path))
+  }
+  selected <- thresholds$threshold[thresholds$model %in% model & thresholds$selected %in% 1L]
+  if (!length(selected)) return(NA_real_)
+  if (length(selected) != 1L || !is.finite(selected) || selected < 0 || selected > 1) {
+    stop("所选分类模型必须有唯一且介于 0 和 1 的报警阈值。")
+  }
+  selected
+}
+
+replay_key <- paste(replay$split, replay$target_date, sep = "/")
+prediction_dir <- file.path(repo_dir, config$DIR_PREDICTIONS)
+replay$reg_prediction <- read_replay_prediction(
+  file.path(prediction_dir, "reg_replay.csv"), config$REPLAY_REG_MODEL, "y_pred", replay_key
+)
+replay$clf_probability <- read_replay_prediction(
+  file.path(prediction_dir, paste0("clf_", tolower(config$REPLAY_CLF_MODEL), ".csv")),
+  config$REPLAY_CLF_MODEL, "y_prob", replay_key, upper = 1
+)
+alert_threshold <- read_alert_threshold(
+  file.path(repo_dir, config$DIR_TABLES, "clf_threshold.csv"), config$REPLAY_CLF_MODEL
+)
+
 default_date <- if ("2013-01-01" %in% replay$target_date) {
   "2013-01-01"
 } else {
@@ -44,11 +94,11 @@ format_value <- function(value, digits = 1) {
   if (is.na(value)) "缺失" else formatC(value, format = "f", digits = digits)
 }
 
-weather_readout <- function(label, value, unit, label_hint = NULL) {
+weather_readout <- function(label, value, unit = NULL, label_hint = NULL) {
   tags$div(
-    class = "weather-reading",
+    class = if (is.null(unit)) "weather-reading reading-unavailable" else "weather-reading",
     tags$dt(title = label_hint, label),
-    tags$dd(value, tags$span(class = "reading-unit", paste0(" ", unit)))
+    tags$dd(value, if (!is.null(unit)) tags$span(class = "reading-unit", paste0(" ", unit)))
   )
 }
 
@@ -77,10 +127,7 @@ ui <- fluidPage(
                       selected = default_month, selectize = FALSE, width = "100%"),
           selectInput("target_day", "日", choices = days_by_month[[substr(default_date, 1L, 7L)]],
                       selected = default_day, selectize = FALSE, width = "100%")
-        ),
-        tags$p(class = "replay-muted",
-               sprintf("训练与验证日期 · %s–%s",
-                       min(config$SPLIT_TRAIN), config$SPLIT_VALID))
+        )
       )
     ),
     tags$section(
@@ -92,13 +139,8 @@ ui <- fluidPage(
       class = "result-grid",
       tags$section(
         class = "result-panel forecast-panel",
-        tags$div(class = "result-heading", tags$h2("模型预测"),
-                 tags$span(class = "status-note", "待接入")),
-        tags$dl(
-          class = "forecast-readings",
-          weather_readout("次日浓度", "—", "μg/m³"),
-          weather_readout("高浓度概率", "—", "%")
-        )
+        tags$div(class = "result-heading", tags$h2("模型预测")),
+        tags$div(`aria-live` = "polite", uiOutput("forecast"))
       ),
       tags$section(
         class = "result-panel observed-panel",
@@ -163,17 +205,52 @@ server <- function(input, output, session) {
     updateActionButton(session, "reveal", label = label)
   })
 
+  output$forecast <- renderUI({
+    day <- selected()
+    triggered <- isTRUE(day$clf_probability >= alert_threshold)
+    concentration <- if (is.na(day$reg_prediction)) {
+      weather_readout("次日浓度", "暂无预测")
+    } else {
+      weather_readout("次日浓度", format_value(day$reg_prediction, 2), "μg/m³")
+    }
+    probability <- if (is.na(day$clf_probability)) {
+      weather_readout("高浓度概率", "暂无预测")
+    } else {
+      weather_readout("高浓度概率", format_value(100 * day$clf_probability), "%")
+    }
+    if (triggered) {
+      probability <- tagAppendAttributes(probability, class = "above-threshold")
+    }
+
+    alert <- NULL
+    if (!is.na(day$clf_probability)) {
+      if (is.na(alert_threshold)) {
+        alert <- tags$p(class = "forecast-alert replay-muted", "暂无报警阈值")
+      } else {
+        alert <- tags$div(
+          class = if (triggered) "forecast-alert above" else "forecast-alert within",
+          tags$span(class = "forecast-alert-label", if (triggered) "触发预警" else "未触发预警"),
+          tags$span(class = "replay-muted", paste0("报警概率阈值 ", 100 * alert_threshold, "%"))
+        )
+      }
+    }
+    tagList(tags$dl(class = "forecast-readings", concentration, probability), alert)
+  })
+
   output$known <- renderUI({
     day <- selected()
     tags$div(
       class = "known-card",
       tags$div(
         class = "concentration-panel",
-        tags$p(class = "concentration-date", paste("特征日", day$feature_date)),
+        tags$p(
+          class = "concentration-date",
+          tags$span("特征日"),
+          tags$time(datetime = day$feature_date, day$feature_date),
+          tags$span("PM₂.₅ 日均")
+        ),
         tags$p(class = "replay-value", format_value(day$pm25_today, 2),
-               tags$span(class = "reading-unit", " μg/m³")),
-        tags$p(class = "concentration-caption",
-               sprintf("PM₂.₅ 日均 · 有效观测 %s 小时", day$valid_hours_today))
+               tags$span(class = "reading-unit", " μg/m³"))
       ),
       tags$dl(
         class = "weather-readings",

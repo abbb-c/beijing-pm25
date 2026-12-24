@@ -6,6 +6,7 @@
   --muted: #4a6075;
   --line: #d5e0eb;
   --blue: #15558a;
+  --alert-ink: #a32d22;
 }
 
 body {
@@ -100,7 +101,6 @@ body {
   outline-offset: 2px;
 }
 
-.replay-picker p { margin: 6px 0 0; font-size: 12px; }
 .known-section h2, .result-heading h2 {
   margin: 0;
   font-size: 18px;
@@ -124,13 +124,22 @@ body {
   color: white;
 }
 
-.concentration-date, .concentration-caption {
-  margin: 0;
+.concentration-date {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 7px;
+  margin: 0 0 5px;
   color: #d9edfb;
   font-size: 12px;
 }
 
-.concentration-date { font-variant-numeric: tabular-nums; }
+.concentration-date time {
+  color: white;
+  font-size: 17px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
 .replay-value {
   margin: 3px 0 2px;
   font-size: clamp(37px, 5vw, 52px);
@@ -202,17 +211,33 @@ body {
   min-height: 34px;
   margin-bottom: 15px;
 }
-.status-note {
-  padding: 4px 9px;
-  border-radius: 6px;
-  background: #d9e8f4;
-  color: #284c69;
-  font-size: 12px;
-  font-weight: 650;
-}
 .forecast-readings { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .forecast-readings .weather-reading:first-child { padding-left: 0; }
 .forecast-readings dd { color: var(--blue); }
+.forecast-readings .above-threshold dd,
+.forecast-readings .above-threshold .reading-unit {
+  color: var(--alert-ink);
+}
+.forecast-readings .reading-unavailable dd {
+  color: var(--muted);
+  font-size: 15px;
+  letter-spacing: 0;
+}
+.forecast-alert {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 9px;
+  margin: 12px 0 0;
+  font-size: 12px;
+}
+.forecast-alert-label {
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--observation-chip);
+  color: var(--observation-ink);
+  font-weight: 650;
+}
 
 .observed-panel .btn-primary {
   padding: 7px 12px;
@@ -239,17 +264,17 @@ body {
   background: var(--observation-surface);
   color: var(--observation-ink);
 }
-.observation-result.within {
+.observation-result.within, .forecast-alert.within {
   --observation-accent: #268069;
   --observation-surface: #eff8f4;
   --observation-chip: #d8eee5;
   --observation-ink: #145c4d;
 }
-.observation-result.above {
+.observation-result.above, .forecast-alert.above {
   --observation-accent: #bd382a;
   --observation-surface: #fff1ec;
   --observation-chip: #fbded6;
-  --observation-ink: #a32d22;
+  --observation-ink: var(--alert-ink);
 }
 .observation-result .replay-value { font-size: 38px; }
 .observation-result .replay-muted {
