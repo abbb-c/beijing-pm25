@@ -118,6 +118,7 @@ ui <- fluidPage(
       ),
       tags$fieldset(
         class = "replay-picker",
+        `aria-describedby` = "replay-period",
         tags$legend("目标日期"),
         tags$div(
           class = "date-fields",
@@ -127,6 +128,12 @@ ui <- fluidPage(
                       selected = default_month, selectize = FALSE, width = "100%"),
           selectInput("target_day", "日", choices = days_by_month[[substr(default_date, 1L, 7L)]],
                       selected = default_day, selectize = FALSE, width = "100%")
+        ),
+        tags$p(
+          id = "replay-period",
+          class = "date-split-note",
+          sprintf("训练集 %s–%s · 验证集 %s",
+                  min(config$SPLIT_TRAIN), max(config$SPLIT_TRAIN), config$SPLIT_VALID)
         )
       )
     ),
