@@ -2,10 +2,10 @@
 # 负责人：B
 # 职责：用训练集拟合回归模型，在训练集和验证集计算指标。
 # 运行：从仓库根目录执行 Rscript code/03_regression.R。
-# 输入：data/processed/daily_model.csv（issue #1 日表）
+# 输入：共享日表（日期、标签和 M1–M7 特征），原始小时表（M8 特征）
 # 输出：outputs/models/reg_*.rds
 #       outputs/predictions/reg_*.csv   列：model, split, target_date, y_true, y_pred
-#       outputs/predictions/reg_replay.csv  Shiny 回放接口（含 M1–M7）
+#       outputs/predictions/reg_replay.csv  Shiny 回放接口（含 M1–M8）
 #       docs/examples/reg_replay_example.csv  验证集选定模型接口样例
 #       outputs/tables/reg_compare.csv  MAE / RMSE / R²
 #       outputs/figures/reg_resid_*.png 残差与拟合值、ACF
@@ -18,6 +18,7 @@
 #   M5  M4 + rain_acc_hours_max
 #   M6  M4 + snow_acc_hours_max
 #   M7  M4 + rain_acc_hours_max + snow_acc_hours_max
+#   M8  原浓度尺度 OLS，使用特征日内 PM2.5、风向、气压和气温
 #
 # 诊断必须包含：VIF、残差 vs 拟合值、残差 ACF、Cook 距离、系数 95% 区间
 # 依赖：00_config.R、data/processed/daily_model.csv
@@ -75,6 +76,10 @@ predict_concentration <- function(model, data) {
   if (is.null(model$fit)) {
     return(data[[model$predictor]])
   }
+  if (!is.null(model$centers)) {
+    centered <- center_intraday(data, model$centers)
+    return(pmax(0, predict(model$fit, newdata = centered, na.action = na.fail)))
+  }
   # Duan smearing corrects retransformation to the original concentration scale.
   # The factor is estimated once from training residuals and reused in validation.
   exp(predict(model$fit, newdata = data, na.action = na.fail)) * model$smearing_factor
@@ -120,7 +125,7 @@ variance_inflation <- function(model) {
 
 calendar_acf <- function(model, residuals_by_date, max_lag = 30L) {
   dates <- residuals_by_date$target_date
-  errors <- residuals_by_date$residual_log
+  errors <- residuals_by_date$residual
   do.call(rbind, lapply(seq_len(max_lag), function(lag) {
     later <- match(dates + lag, dates)
     paired <- !is.na(later)
@@ -145,17 +150,16 @@ plot_regression_diagnostics <- function(directory, diagnostics, acf) {
 
   ink <- "#135D78"
   reference <- "#A84B35"
-  residual_range <- range(vapply(diagnostics, function(x) range(x$residual_log), numeric(2)))
-  fitted_range <- range(vapply(diagnostics, function(x) range(x$fitted_log), numeric(2)))
   draw_png("reg_resid_fitted.png", "Training residuals vs. fitted values", function(d, model) {
-    plot(d$fitted_log, d$residual_log, type = "n", main = model,
-         xlab = "Fitted log concentration", ylab = "Log-scale residual",
-         xlim = fitted_range, ylim = residual_range)
+    scale <- if (d$response_scale[1L] == "log") "log concentration" else "ug/m3"
+    plot(d$fitted_value, d$residual, type = "n", main = model,
+         xlab = paste0("Fitted value (", scale, ")"),
+         ylab = paste0("Residual (", scale, ")"))
     grid(col = "#E3E9ED")
     abline(h = 0, lty = 2, col = "#6A7479")
-    points(d$fitted_log, d$residual_log, pch = 16, cex = 0.52,
+    points(d$fitted_value, d$residual, pch = 16, cex = 0.52,
            col = adjustcolor(ink, alpha.f = 0.37))
-    lines(lowess(d$fitted_log, d$residual_log), col = reference, lwd = 2)
+    lines(lowess(d$fitted_value, d$residual), col = reference, lwd = 2)
   })
 
   acf_range <- range(c(0, acf$acf), na.rm = TRUE)
@@ -188,6 +192,7 @@ plot_regression_diagnostics <- function(directory, diagnostics, acf) {
 
 run_regression <- function() {
   sys.source("code/00_config.R", envir = environment())
+  source("code/03_intraday_features.R")
   original_features <- c(FEAT_BASE, FEAT_WX)
   # The four shares sum to one. Leave cv (calm or variable wind) as reference.
   wind_features <- c(original_features, setdiff(FEAT_WIND, "wind_cv_share"))
@@ -200,6 +205,8 @@ run_regression <- function() {
       any(as.matrix(data[c(FEAT_RAIN, FEAT_SNOW)]) < 0)) {
     stop("Invalid feature-day wind shares or precipitation counters.")
   }
+  intraday <- read_intraday_features(RAW_FILE, data$feature_date, MIN_HOURS)
+  data <- cbind(data, intraday)
   splits <- list(train = data[data$split == "train", ],
                  validation = data[data$split == "validation", ])
   train <- splits$train
@@ -210,7 +217,8 @@ run_regression <- function() {
     M4 = fit_log_model("M4", wind_features, train),
     M5 = fit_log_model("M5", c(wind_features, FEAT_RAIN), train),
     M6 = fit_log_model("M6", c(wind_features, FEAT_SNOW), train),
-    M7 = fit_log_model("M7", c(wind_features, FEAT_RAIN, FEAT_SNOW), train)
+    M7 = fit_log_model("M7", c(wind_features, FEAT_RAIN, FEAT_SNOW), train),
+    M8 = fit_intraday_model(train, names(intraday))
   )
 
   predictions <- lapply(models, function(model) {
@@ -239,7 +247,8 @@ run_regression <- function() {
   vif <- do.call(rbind, lapply(fitted_models, variance_inflation))
   diagnostics <- lapply(fitted_models, function(model) {
     data.frame(model = model$model, split = "train", target_date = train$target_date,
-               fitted_log = fitted(model$fit), residual_log = residuals(model$fit),
+               response_scale = if (is.null(model$centers)) "log" else "concentration",
+               fitted_value = fitted(model$fit), residual = residuals(model$fit),
                cooks_distance = cooks.distance(model$fit))
   })
   acf <- do.call(rbind, lapply(diagnostics, function(d) calendar_acf(d$model[1L], d)))
@@ -261,7 +270,7 @@ run_regression <- function() {
   for (table in names(tables)) {
     write.csv(tables[[table]], file.path(DIR_TABLES, paste0(table, ".csv")), row.names = FALSE)
   }
-  diagnostic_models <- setdiff(unique(c("M2", "M3", selected_model)), "M1")
+  diagnostic_models <- setdiff(unique(c("M2", "M3", "M7", selected_model)), "M1")
   plot_regression_diagnostics(DIR_FIGURES, diagnostics[diagnostic_models], acf)
   print(comparison, row.names = FALSE)
   message("Selected model by validation RMSE: ", selected_model)
