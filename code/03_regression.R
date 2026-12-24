@@ -5,15 +5,19 @@
 # 输入：data/processed/daily_model.csv（issue #1 日表）
 # 输出：outputs/models/reg_*.rds
 #       outputs/predictions/reg_*.csv   列：model, split, target_date, y_true, y_pred
-#       outputs/predictions/reg_replay.csv  Shiny 回放接口（含 M1、M2、M3）
-#       docs/examples/reg_replay_example.csv  验证集 M3 接口样例
+#       outputs/predictions/reg_replay.csv  Shiny 回放接口（含 M1–M7）
+#       docs/examples/reg_replay_example.csv  验证集选定模型接口样例
 #       outputs/tables/reg_compare.csv  MAE / RMSE / R²
 #       outputs/figures/reg_resid_*.png 残差与拟合值、ACF
 #
-# 三个模型：
+# 基线与气象候选模型：
 #   M1  朴素基线：y_pred = pm25_today
 #   M2  log(y) ~ pm25_today + 月份哑变量
 #   M3  log(y) ~ pm25_today + 月份哑变量 + TEMP + DEWP + PRES + Iws
+#   M4  M3 + NW/NE/SE 风向占比（cv 为参照）
+#   M5  M4 + rain_acc_hours_max
+#   M6  M4 + snow_acc_hours_max
+#   M7  M4 + rain_acc_hours_max + snow_acc_hours_max
 #
 # 诊断必须包含：VIF、残差 vs 拟合值、残差 ACF、Cook 距离、系数 95% 区间
 # 依赖：00_config.R、data/processed/daily_model.csv
@@ -128,9 +132,10 @@ calendar_acf <- function(model, residuals_by_date, max_lag = 30L) {
 
 plot_regression_diagnostics <- function(directory, diagnostics, acf) {
   draw_png <- function(name, title, draw_panel) {
-    png(file.path(directory, name), width = 1600, height = 700, res = 140)
+    panel_count <- length(diagnostics)
+    png(file.path(directory, name), width = 800 * panel_count, height = 700, res = 140)
     on.exit(dev.off(), add = TRUE)
-    par(mfrow = c(1, 2), mar = c(4.5, 4.4, 2.8, 1.2), oma = c(0, 0, 2.6, 0),
+    par(mfrow = c(1, panel_count), mar = c(4.5, 4.4, 2.8, 1.2), oma = c(0, 0, 2.6, 0),
         las = 1, mgp = c(2.8, 0.75, 0), bty = "l", family = "sans")
     for (model in names(diagnostics)) {
       draw_panel(diagnostics[[model]], model)
@@ -183,15 +188,29 @@ plot_regression_diagnostics <- function(directory, diagnostics, acf) {
 
 run_regression <- function() {
   sys.source("code/00_config.R", envir = environment())
+  original_features <- c(FEAT_BASE, FEAT_WX)
+  # The four shares sum to one. Leave cv (calm or variable wind) as reference.
+  wind_features <- c(original_features, setdiff(FEAT_WIND, "wind_cv_share"))
   data <- read_regression_data(file.path(DIR_PROCESSED, "daily_model.csv"),
-                               c(FEAT_BASE, FEAT_WX), SPLIT_TRAIN, SPLIT_VALID)
+                               c(original_features, FEAT_WIND, FEAT_RAIN, FEAT_SNOW),
+                               SPLIT_TRAIN, SPLIT_VALID)
+  shares <- as.matrix(data[FEAT_WIND])
+  if (any(shares < 0 | shares > 1) ||
+      any(abs(rowSums(shares) - 1) > 1e-9) ||
+      any(as.matrix(data[c(FEAT_RAIN, FEAT_SNOW)]) < 0)) {
+    stop("Invalid feature-day wind shares or precipitation counters.")
+  }
   splits <- list(train = data[data$split == "train", ],
                  validation = data[data$split == "validation", ])
   train <- splits$train
   models <- list(
     M1 = list(model = "M1", predictor = "pm25_today"),
     M2 = fit_log_model("M2", FEAT_BASE, train),
-    M3 = fit_log_model("M3", c(FEAT_BASE, FEAT_WX), train)
+    M3 = fit_log_model("M3", original_features, train),
+    M4 = fit_log_model("M4", wind_features, train),
+    M5 = fit_log_model("M5", c(wind_features, FEAT_RAIN), train),
+    M6 = fit_log_model("M6", c(wind_features, FEAT_SNOW), train),
+    M7 = fit_log_model("M7", c(wind_features, FEAT_RAIN, FEAT_SNOW), train)
   )
 
   predictions <- lapply(models, function(model) {
@@ -211,9 +230,11 @@ run_regression <- function() {
   replay <- do.call(rbind, lapply(predictions, function(by_split) {
     do.call(rbind, by_split)[replay_fields]
   }))
-  replay_example <- head(predictions$M3$validation[replay_fields], 3L)
+  validation_scores <- comparison[comparison$split == "validation", ]
+  selected_model <- validation_scores$model[which.min(validation_scores$RMSE)]
+  replay_example <- head(predictions[[selected_model]]$validation[replay_fields], 3L)
 
-  fitted_models <- models[c("M2", "M3")]
+  fitted_models <- models[setdiff(names(models), "M1")]
   coefficients <- do.call(rbind, lapply(fitted_models, coefficient_intervals))
   vif <- do.call(rbind, lapply(fitted_models, variance_inflation))
   diagnostics <- lapply(fitted_models, function(model) {
@@ -240,8 +261,10 @@ run_regression <- function() {
   for (table in names(tables)) {
     write.csv(tables[[table]], file.path(DIR_TABLES, paste0(table, ".csv")), row.names = FALSE)
   }
-  plot_regression_diagnostics(DIR_FIGURES, diagnostics, acf)
+  diagnostic_models <- setdiff(unique(c("M2", "M3", selected_model)), "M1")
+  plot_regression_diagnostics(DIR_FIGURES, diagnostics[diagnostic_models], acf)
   print(comparison, row.names = FALSE)
+  message("Selected model by validation RMSE: ", selected_model)
   invisible(comparison)
 }
 
