@@ -83,7 +83,7 @@ M1–M3 保留原有定义。M4–M7 沿用 M3 的对数响应和 Duan smearing 
 - **C3（重污染敏感性，>150 μg/m³）**：特征同 C2；AUC 0.824，PR-AUC 0.522，Brier 0.133，阈值 0.17，验证集精确率 0.394、召回率 0.824、F1 0.533、lift 1.899。
 - 前三列风向占比进入模型，`wind_cv_share` 作为参照类别不进入公式（四列占比之和为 1，全放会完全共线）；雨雪字段取当天 `Ir` / `Is` 最大累计读数，不是毫米降水量，可能含跨日累积。
 - C2/C3 与 B 的最新回归候选 M7 使用相同的新增气象特征，便于按相同特征集对照回归和分类结果。
-- 本地脚本 `code/04_classification.R` 的 SHA-256 为 `384de7ad5a3411568b01f3632308abda474e93c992b635d7456551b10e278aa6`。全组冻结的 Git 标签待确认。
+- 本地脚本 `code/04_classification.R` 的 SHA-256 为 `61c773aa7a3c7e2911a62399a29458f2ec324671b8079e7cb8585c3ecdf9e70e`。全组冻结的 Git 标签待确认。
 
 ### 特征消融与最终特征选择（validation，n = 357，同一批日期、同一 >60 标签）
 
@@ -131,7 +131,8 @@ M1–M3 保留原有定义。M4–M7 沿用 M3 的对数响应和 Duan smearing 
 | Shiny 联调样例（C2，与回归同日期） | [clf_replay_example.csv](examples/clf_replay_example.csv) |
 | ROC / PR 图 | [clf_roc_pr.png](../outputs/figures/clf_roc_pr.png) |
 | 校准图 | [clf_calibration.png](../outputs/figures/clf_calibration.png) |
-| 阈值—指标图（C2 双阈值竖线 + FP/FN 权衡） | [clf_threshold.png](../outputs/figures/clf_threshold.png) |
+| 阈值—指标图（C2 双阈值竖线 + FP/FN 权衡） | [clf_threshold_c2.png](../outputs/figures/clf_threshold_c2.png) |
+| 阈值—指标图（C3 双阈值竖线 + FP/FN 权衡） | [clf_threshold_c3.png](../outputs/figures/clf_threshold_c3.png) |
 
 方案冻结并打标签后，将脚本中的 `RUN_TEST <- FALSE` 改为 `TRUE` 再运行一次，即可补出 test 集预测和指标。
 

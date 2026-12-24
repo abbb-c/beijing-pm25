@@ -21,7 +21,7 @@
 #   outputs/tables/clf_scenario.csv       概率场景表（月份 × 当天浓度分位）
 #   outputs/figures/clf_roc_pr.png        ROC / PR 曲线
 #   outputs/figures/clf_calibration.png   校准曲线
-#   outputs/figures/clf_threshold.png     阈值—指标曲线
+#   outputs/figures/clf_threshold_c2.png  阈值—指标曲线（C2）
 
 # ============================================================
 # 0. 加载配置、检查运行环境
@@ -592,6 +592,8 @@ write.csv(replay_example, "docs/examples/clf_replay_example.csv", row.names = FA
 plot_cols <- c(C1 = "grey", C2 = "orange", C3 = "purple")
 sch2 <- threshold_schemes[threshold_schemes$model == "C2", ]
 sch2 <- sch2[match(c("max_f1", "recall80"), sch2$scheme), ]
+sch3 <- threshold_schemes[threshold_schemes$model == "C3", ]
+sch3 <- sch3[match(c("max_f1", "recall80"), sch3$scheme), ]
 scheme_cols <- c(max_f1 = "#1f77b4", recall80 = "#d62728")
 
 # ---- 图 1：ROC 与 PR 曲线（2×2）----
@@ -675,7 +677,7 @@ plot_cal_panel(c("C3"), "Calibration: next-day PM2.5 > 150")
 dev.off()
 
 # ---- 图 3：C2 阈值—指标曲线（两条方案竖线）+ 误差权衡 ----
-png(file.path(DIR_FIGURES, "clf_threshold.png"), width = 1800, height = 800, res = 150)
+png(file.path(DIR_FIGURES, "clf_threshold_c2.png"), width = 1800, height = 800, res = 150)
 par(mfrow = c(1, 2), mar = c(4.5, 4.5, 3, 1))
 
 tab_c2 <- threshold_all[threshold_all$model == "C2", ]
@@ -706,6 +708,41 @@ text(bp_err, err_mat, labels = err_mat, pos = 3, cex = 0.85, xpd = NA)
 legend("topright",
        legend = sprintf("%s (thr=%.2f)", sch2$scheme, sch2$threshold),
        fill = scheme_cols[sch2$scheme], border = NA, bty = "n", cex = 0.85)
+dev.off()
+
+# ---- 图 3b：C3 阈值—指标曲线（两条方案竖线）+ 误差权衡 ----
+png(file.path(DIR_FIGURES, "clf_threshold_c3.png"), width = 1800, height = 800, res = 150)
+par(mfrow = c(1, 2), mar = c(4.5, 4.5, 3, 1))
+
+tab_c3 <- threshold_all[threshold_all$model == "C3", ]
+matplot(tab_c3$threshold, cbind(tab_c3$precision, tab_c3$recall, tab_c3$f1),
+        type = "l", lty = 1, lwd = 2,
+        col = c("#1f77b4", "#2ca02c", "#d62728"), ylim = c(0, 1),
+        xlab = "Probability threshold", ylab = "Metric",
+        main = "C3 threshold scan (validation)")
+thr_f1_c3 <- sch3$threshold[sch3$scheme == "max_f1"]
+thr_r80_c3 <- sch3$threshold[sch3$scheme == "recall80"]
+abline(v = thr_f1_c3, lty = 2, col = "black", lwd = 2)
+abline(v = thr_r80_c3, lty = 3, col = "black", lwd = 2)
+legend("bottomleft",
+       legend = c("Precision", "Recall", "F1",
+                  sprintf("max_f1 (thr=%.2f)", thr_f1_c3),
+                  sprintf("recall80 (thr=%.2f)", thr_r80_c3)),
+       col = c("#1f77b4", "#2ca02c", "#d62728", "black", "black"),
+       lty = c(1, 1, 1, 2, 3), lwd = 2, bty = "n", cex = 0.8)
+
+err_mat_c3 <- cbind(FP = sch3$fp, FN = sch3$fn)
+rownames(err_mat_c3) <- sch3$scheme
+bp_err_c3 <- barplot(err_mat_c3, beside = TRUE,
+                     names.arg = c("FP", "FN"),
+                     col = scheme_cols[sch3$scheme], border = NA,
+                     ylim = c(0, max(err_mat_c3) * 1.25),
+                     ylab = "Count (days)",
+                     main = "C3 FP/FN by threshold scheme (validation)", las = 1)
+text(bp_err_c3, err_mat_c3, labels = err_mat_c3, pos = 3, cex = 0.85, xpd = NA)
+legend("topright",
+       legend = sprintf("%s (thr=%.2f)", sch3$scheme, sch3$threshold),
+       fill = scheme_cols[sch3$scheme], border = NA, bty = "n", cex = 0.85)
 dev.off()
 
 # ---- 图 4：特征消融（validation >60）----
