@@ -82,22 +82,55 @@ M1–M3 保留原有定义。M4–M7 沿用 M3 的对数响应和 Duan smearing 
 - **C2（主模型，>60 μg/m³）**：C1 + 四个气象日均值 + `wind_nw_share`、`wind_ne_share`、`wind_se_share` + `rain_acc_hours_max`、`snow_acc_hours_max`；AUC 0.830，PR-AUC 0.896，Brier 0.157，阈值 0.60，验证集精确率 0.825、召回率 0.811、F1 0.818、lift 1.265。
 - **C3（重污染敏感性，>150 μg/m³）**：特征同 C2；AUC 0.824，PR-AUC 0.522，Brier 0.133，阈值 0.17，验证集精确率 0.394、召回率 0.824、F1 0.533、lift 1.899。
 - 前三列风向占比进入模型，`wind_cv_share` 作为参照类别不进入公式（四列占比之和为 1，全放会完全共线）；雨雪字段取当天 `Ir` / `Is` 最大累计读数，不是毫米降水量，可能含跨日累积。
-- 阈值规则为 validation 上 `recall ≥ 0.80` 下取精确率最高（并列取召回率更高）；0.5 阈值参照：C2 精确率 0.791、召回率 0.876、F1 0.831、报警率 72.3%；C3 精确率 0.543、召回率 0.338。
 - C2/C3 与 B 的最新回归候选 M7 使用相同的新增气象特征，便于按相同特征集对照回归和分类结果。
-- 本地脚本 `code/04_classification.R` 的 SHA-256 为 `390e7fd40a9acbbf38fcd576803dc1696ae666c667b4787171d818c2b9898088`。全组冻结的 Git 标签待确认。
+- 本地脚本 `code/04_classification.R` 的 SHA-256 为 `384de7ad5a3411568b01f3632308abda474e93c992b635d7456551b10e278aa6`。全组冻结的 Git 标签待确认。
+
+### 特征消融与最终特征选择（validation，n = 357，同一批日期、同一 >60 标签）
+
+全部模型均只用 2010–2012 训练集（957 行）拟合，在完全相同的 2013 年验证集 357 个日期上评估，目标均为 `high_pm25_next`（>60 μg/m³）。
+
+| 模型 | 特征变化 | AUC | PR-AUC | Brier |
+|---|---|---:|---:|---:|
+| 原气象模型 | `pm25_today` + 月份 + `TEMP` + `DEWP` + `PRES` + `Iws` | 0.738 | 0.833 | 0.189 |
+| 加风向 | 原气象模型 + `wind_nw_share`、`wind_ne_share`、`wind_se_share` | 0.820 | 0.890 | 0.162 |
+| 加风向+降雨 | 加风向 + `rain_acc_hours_max` | 0.827 | 0.892 | 0.158 |
+| 加风向+降雪 | 加风向 + `snow_acc_hours_max` | 0.822 | 0.892 | 0.161 |
+| **全特征 C2** | 加风向 + `rain_acc_hours_max` + `snow_acc_hours_max` | **0.830** | **0.896** | **0.157** |
+
+最终特征选择依据：原气象模型加入风向后，AUC 从 0.738 提升到 0.820，PR-AUC 从 0.833 提升到 0.890，Brier 从 0.189 降到 0.162，增益最大且方向稳定；在风向基础上分别加入降雨或降雪，AUC/PR-AUC 均继续改善或持平、Brier 均下降；同时加入降雨和降雪的全特征 C2 在三项指标上均最好（AUC 0.830、PR-AUC 0.896、Brier 0.157），因此最终保留 C2 全特征模型。整个比较未使用 2014 测试集。
+
+### 两套阈值方案并列与团队选择（C2，validation，n = 357）
+
+| 方案 | 阈值 | TP / FP / FN / TN | 精确率 | 召回率 | F1 | 报警率 | lift |
+|---|---:|---|---:|---:|---:|---:|---:|
+| 最大 F1 | 0.39 | 222 / 70 / 11 / 54 | 0.760 | 0.953 | 0.846 | 81.8% | 1.165 |
+| **召回率 ≥ 0.80 下取最高精确率** | **0.60** | **189 / 40 / 44 / 84** | **0.825** | **0.811** | 0.818 | **64.1%** | **1.265** |
+
+团队选择依据：在 65.3% 的高基准率下，最大 F1 会把阈值压到 0.39，报警率升到 81.8%（222+70=292/357），虽然漏报减少到 11 天，但误报 70 天、精确率仅 0.760，预警几乎变成“天天报警”，实际可用性差。`recall ≥ 0.80` 方案先保证召回率下限，再在满足条件的阈值中取精确率最高者：阈值 0.60 时误报从 70 降到 40、精确率从 0.760 升到 0.825、lift 从 1.165 升到 1.265、报警率从 81.8% 降到 64.1%；代价是召回率从 0.953 降到 0.811、漏报从 11 升到 44、F1 低 0.028。两套方案完整并列保存在 [clf_threshold_schemes.csv](../outputs/tables/clf_threshold_schemes.csv)。
+
+### Shiny 接口约定与联调（C2）
+
+- **预测表**：页面读取 [outputs/predictions/clf_c2.csv](../outputs/predictions/clf_c2.csv)（同一版本、仅 train + validation）。列：`model, split, target_date, y_true, y_prob`；筛选 `model == "C2"`（train + validation 共 1,314 行）后按 `target_date` 与 `daily_model.csv` 或 `reg_replay.csv` 左连接。
+- **选定阈值**：读取 [clf_threshold.csv](../outputs/tables/clf_threshold.csv)，筛选 `model == "C2" & selected == 1`，恰有唯一 1 行，其 `threshold = 0.60`（来自 2013 validation 的 `recall80` 规则）；报警判定为 `y_prob >= threshold`。如需在页面中并列展示两套方案，读取 [clf_threshold_schemes.csv](../outputs/tables/clf_threshold_schemes.csv)，筛选 `model == "C2"`，其中 `scheme == "recall80"` 为团队采用方案，`team_selected == 1`。
+- **字段映射**：`clf_c2$target_date`（YYYY-MM-DD）↔ `daily_model$target_date` ↔ `reg_replay$target_date`；`clf_c2$split` ↔ `reg_replay$split`（`train` / `validation`）；`clf_c2$y_prob` 为次日 >60 μg/m³ 的概率；`clf_c2$y_true` 为真实标签，页面在“查看实测”前不要展示，实测浓度取自 `daily_model$pm25_next` / `high_pm25_next`。
+- **联调样例**：[clf_replay_example.csv](examples/clf_replay_example.csv)，日期与回归样例一致（2013-01-01、2013-01-02、2013-01-03）。C2 三行 `y_prob` 分别为 0.5840、0.1211、0.1882，`y_true` 均为 0，可按 `target_date` 与 [reg_replay_example.csv](examples/reg_replay_example.csv) 对齐验证。
 
 在仓库根目录运行 `Rscript code/04_classification.R`，使用 `data/processed/daily_model.csv` 重新生成交付文件。
 
 | 用途 | 路径 |
 |---|---|
 | 分类预测（C1/C2/C3，仅 train + validation） | [outputs/predictions/](../outputs/predictions/) 下的 `clf_c1.csv`、`clf_c2.csv`、`clf_c3.csv` |
+| 特征消融表 | [clf_feature_ablation.csv](../outputs/tables/clf_feature_ablation.csv) |
+| 特征消融图 | [clf_feature_ablation.png](../outputs/figures/clf_feature_ablation.png) |
+| 两套阈值方案并列 | [clf_threshold_schemes.csv](../outputs/tables/clf_threshold_schemes.csv) |
 | 阈值扫描明细 | [clf_threshold.csv](../outputs/tables/clf_threshold.csv) |
 | 分类指标 | [clf_metrics.csv](../outputs/tables/clf_metrics.csv) |
 | 校准分箱 | [clf_calibration.csv](../outputs/tables/clf_calibration.csv) |
 | 系数与 OR | [clf_coef_or.csv](../outputs/tables/clf_coef_or.csv) |
 | 概率场景表 | [clf_scenario.csv](../outputs/tables/clf_scenario.csv) |
+| Shiny 联调样例（C2，与回归同日期） | [clf_replay_example.csv](examples/clf_replay_example.csv) |
 | ROC / PR 图 | [clf_roc_pr.png](../outputs/figures/clf_roc_pr.png) |
 | 校准图 | [clf_calibration.png](../outputs/figures/clf_calibration.png) |
-| 阈值—指标图 | [clf_threshold.png](../outputs/figures/clf_threshold.png) |
+| 阈值—指标图（C2 双阈值竖线 + FP/FN 权衡） | [clf_threshold.png](../outputs/figures/clf_threshold.png) |
 
-预测文件列为 `model, split, target_date, y_true, y_prob`，日期为 YYYY-MM-DD；与回归结果可按 `target_date` 和 `split` 对齐。方案冻结并打标签后，将脚本中的 `RUN_TEST <- FALSE` 改为 `TRUE` 再运行一次，即可补出 test 集预测和指标。
+方案冻结并打标签后，将脚本中的 `RUN_TEST <- FALSE` 改为 `TRUE` 再运行一次，即可补出 test 集预测和指标。

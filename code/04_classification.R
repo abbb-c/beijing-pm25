@@ -273,6 +273,39 @@ threshold_all <- threshold_all[, c("model", "threshold", "selected",
                                    "specificity", "fpr", "alert_rate", "lift")]
 rownames(threshold_all) <- NULL
 
+# ---- 两套阈值方案并列：最大 F1 vs 召回率 >= MIN_RECALL 下最高精确率 ----
+# 当前团队选择由 THRESHOLD_RULE 决定。
+chosen_scheme <- if (THRESHOLD_RULE == "f1") "max_f1" else THRESHOLD_RULE
+threshold_scheme_rows <- list()
+for (id in model_ids) {
+  tab <- threshold_tables[[id]]
+  for (scheme in c("max_f1", "recall80")) {
+    rule <- if (scheme == "max_f1") "f1" else scheme
+    idx <- pick_threshold(tab, rule = rule, min_recall = MIN_RECALL)
+    r <- tab[idx, ]
+    threshold_scheme_rows[[length(threshold_scheme_rows) + 1L]] <- data.frame(
+      model       = id,
+      scheme      = scheme,
+      threshold   = r$threshold,
+      tp          = as.integer(r$tp),
+      fp          = as.integer(r$fp),
+      fn          = as.integer(r$fn),
+      tn          = as.integer(r$tn),
+      precision   = r$precision,
+      recall      = r$recall,
+      f1          = r$f1,
+      specificity = r$specificity,
+      fpr         = r$fpr,
+      alert_rate  = r$alert_rate,
+      lift        = r$lift,
+      team_selected = as.integer(scheme == chosen_scheme),
+      stringsAsFactors = FALSE
+    )
+  }
+}
+threshold_schemes <- do.call(rbind, threshold_scheme_rows)
+rownames(threshold_schemes) <- NULL
+
 # ============================================================
 # 6. 判别与阈值指标
 #    AUC / PR-AUC / Brier 与选定阈值下的混淆矩阵、精确率、召回率、lift。
@@ -342,6 +375,54 @@ for (id in model_ids) {
 }
 metrics <- do.call(rbind, metric_rows)
 rownames(metrics) <- NULL
+
+# ============================================================
+# 6b. 特征消融（同一批 validation 357 日、同一 >60 标签）
+#     顺序：原气象模型 → 加风向 → 分别加降雨、降雪 → 对照当前全特征 C2。
+#     全部只在 train 拟合，在同一批 validation 日期上计算 AUC / PR-AUC / Brier。
+# ============================================================
+val_ab <- dat[dat$split == "validation", ]
+stopifnot(
+  nrow(val_ab) == 357L,
+  setequal(format(val_ab$target_date, "%Y-%m-%d"),
+           preds[["C2"]]$target_date[preds[["C2"]]$split == "validation"])
+)
+
+ablation_specs <- list(
+  "原气象模型" = c("pm25_today", "month_f", "TEMP", "DEWP", "PRES", "Iws"),
+  "加风向" = c("pm25_today", "month_f", "TEMP", "DEWP", "PRES", "Iws",
+              "wind_nw_share", "wind_ne_share", "wind_se_share"),
+  "加风向+降雨" = c("pm25_today", "month_f", "TEMP", "DEWP", "PRES", "Iws",
+                  "wind_nw_share", "wind_ne_share", "wind_se_share",
+                  "rain_acc_hours_max"),
+  "加风向+降雪" = c("pm25_today", "month_f", "TEMP", "DEWP", "PRES", "Iws",
+                  "wind_nw_share", "wind_ne_share", "wind_se_share",
+                  "snow_acc_hours_max"),
+  "全特征 C2" = c("pm25_today", "month_f", "TEMP", "DEWP", "PRES", "Iws",
+                 "wind_nw_share", "wind_ne_share", "wind_se_share",
+                 "rain_acc_hours_max", "snow_acc_hours_max")
+)
+
+ablation_rows <- list()
+for (nm in names(ablation_specs)) {
+  feats <- ablation_specs[[nm]]
+  f_ab <- as.formula(paste("high_pm25_next ~", paste(feats, collapse = " + ")))
+  fit_ab <- glm(f_ab, data = train_dat, family = binomial())
+  p_ab <- predict(fit_ab, newdata = val_ab, type = "response")
+  y_ab <- val_ab$high_pm25_next
+  ablation_rows[[length(ablation_rows) + 1L]] <- data.frame(
+    model     = nm,
+    features  = paste(feats, collapse = " + "),
+    n         = nrow(val_ab),
+    positives = sum(y_ab == 1L),
+    auc       = auc_roc(y_ab, p_ab),
+    pr_auc    = pr_auc_ap(y_ab, p_ab),
+    brier     = mean((p_ab - y_ab)^2),
+    stringsAsFactors = FALSE
+  )
+}
+ablation_all <- do.call(rbind, ablation_rows)
+rownames(ablation_all) <- NULL
 
 # ============================================================
 # 7. 校准分箱（validation）
@@ -489,16 +570,29 @@ for (id in model_ids) {
 }
 
 write.csv(threshold_all,   file.path(DIR_TABLES, "clf_threshold.csv"),   row.names = FALSE)
+write.csv(threshold_schemes, file.path(DIR_TABLES, "clf_threshold_schemes.csv"), row.names = FALSE)
+write.csv(ablation_all,    file.path(DIR_TABLES, "clf_feature_ablation.csv"), row.names = FALSE)
 write.csv(metrics,         file.path(DIR_TABLES, "clf_metrics.csv"),     row.names = FALSE)
 write.csv(calibration_all, file.path(DIR_TABLES, "clf_calibration.csv"), row.names = FALSE)
 write.csv(coef_or_all,     file.path(DIR_TABLES, "clf_coef_or.csv"),     row.names = FALSE)
 write.csv(scenario_all,    file.path(DIR_TABLES, "clf_scenario.csv"),    row.names = FALSE)
+
+dir.create("docs/examples", recursive = TRUE, showWarnings = FALSE)
+replay_example <- preds[["C2"]][
+  preds[["C2"]]$split == "validation" &
+    preds[["C2"]]$target_date %in% c("2013-01-01", "2013-01-02", "2013-01-03"),
+]
+replay_example <- replay_example[order(replay_example$target_date), ]
+write.csv(replay_example, "docs/examples/clf_replay_example.csv", row.names = FALSE)
 
 # ============================================================
 # 11. 绘图
 #     图内使用英文标注，避免 Windows 下中文字体缺失导致乱码。
 # ============================================================
 plot_cols <- c(C1 = "grey", C2 = "orange", C3 = "purple")
+sch2 <- threshold_schemes[threshold_schemes$model == "C2", ]
+sch2 <- sch2[match(c("max_f1", "recall80"), sch2$scheme), ]
+scheme_cols <- c(max_f1 = "#1f77b4", recall80 = "#d62728")
 
 # ---- 图 1：ROC 与 PR 曲线（2×2）----
 png(file.path(DIR_FIGURES, "clf_roc_pr.png"), width = 1800, height = 1500, res = 150)
@@ -580,20 +674,55 @@ plot_cal_panel(c("C1", "C2"), "Calibration: next-day PM2.5 > 60")
 plot_cal_panel(c("C3"), "Calibration: next-day PM2.5 > 150")
 dev.off()
 
-# ---- 图 3：阈值—指标曲线（C2 与 C3）----
-png(file.path(DIR_FIGURES, "clf_threshold.png"), width = 1600, height = 750, res = 150)
+# ---- 图 3：C2 阈值—指标曲线（两条方案竖线）+ 误差权衡 ----
+png(file.path(DIR_FIGURES, "clf_threshold.png"), width = 1800, height = 800, res = 150)
 par(mfrow = c(1, 2), mar = c(4.5, 4.5, 3, 1))
-for (id in c("C2", "C3")) {
-  tab <- threshold_all[threshold_all$model == id, ]
-  matplot(tab$threshold, cbind(tab$precision, tab$recall, tab$f1),
-          type = "l", lty = 1, lwd = 2,
-          col = c("#1f77b4", "#2ca02c", "#d62728"), ylim = c(0, 1),
-          xlab = "Probability threshold", ylab = "Metric",
-          main = paste0(id, " threshold scan (validation)"))
-  abline(v = selected_thresholds[[id]]$threshold, lty = 2, col = "black")
-  legend("bottomleft", legend = c("Precision", "Recall", "F1"),
-         col = c("#1f77b4", "#2ca02c", "#d62728"), lwd = 2, bty = "n", cex = 0.9)
+
+tab_c2 <- threshold_all[threshold_all$model == "C2", ]
+matplot(tab_c2$threshold, cbind(tab_c2$precision, tab_c2$recall, tab_c2$f1),
+        type = "l", lty = 1, lwd = 2,
+        col = c("#1f77b4", "#2ca02c", "#d62728"), ylim = c(0, 1),
+        xlab = "Probability threshold", ylab = "Metric",
+        main = "C2 threshold scan (validation)")
+thr_f1 <- sch2$threshold[sch2$scheme == "max_f1"]
+thr_r80 <- sch2$threshold[sch2$scheme == "recall80"]
+abline(v = thr_f1, lty = 2, col = "black", lwd = 2)
+abline(v = thr_r80, lty = 3, col = "black", lwd = 2)
+legend("bottomleft",
+       legend = c("Precision", "Recall", "F1",
+                  sprintf("max_f1 (thr=%.2f)", thr_f1),
+                  sprintf("recall80 (thr=%.2f)", thr_r80)),
+       col = c("#1f77b4", "#2ca02c", "#d62728", "black", "black"),
+       lty = c(1, 1, 1, 2, 3), lwd = 2, bty = "n", cex = 0.8)
+
+err_mat <- cbind(FP = sch2$fp, FN = sch2$fn)
+rownames(err_mat) <- sch2$scheme
+bp_err <- barplot(err_mat, beside = TRUE,
+                  names.arg = c("FP", "FN"),
+                  col = scheme_cols[sch2$scheme], border = NA,
+                  ylim = c(0, max(err_mat) * 1.25),
+                  ylab = "Count (days)", main = "C2 FP/FN by threshold scheme (validation)", las = 1)
+text(bp_err, err_mat, labels = err_mat, pos = 3, cex = 0.85, xpd = NA)
+legend("topright",
+       legend = sprintf("%s (thr=%.2f)", sch2$scheme, sch2$threshold),
+       fill = scheme_cols[sch2$scheme], border = NA, bty = "n", cex = 0.85)
+dev.off()
+
+# ---- 图 4：特征消融（validation >60）----
+png(file.path(DIR_FIGURES, "clf_feature_ablation.png"), width = 2400, height = 850, res = 150)
+par(mfrow = c(1, 3), mar = c(6.5, 4.5, 3, 1))
+
+ablation_labels <- c("Orig. weather", "+ Wind", "+ Wind\n+ Rain", "+ Wind\n+ Snow", "Full\nC2")
+ablation_cols <- c("#8c8c8c", "#2b6cb0", "#4292c6", "#6baed6", "#e67e22")
+plot_ablation_bar <- function(values, ylab, title, ylim) {
+  mids <- barplot(values, names.arg = ablation_labels, col = ablation_cols,
+                  border = NA, las = 1, cex.names = 0.85,
+                  ylim = ylim, ylab = ylab, main = title)
+  text(mids, values, labels = sprintf("%.3f", values), pos = 3, cex = 0.8, xpd = NA)
 }
+plot_ablation_bar(ablation_all$auc, "AUC", "AUC", c(0, 1.12))
+plot_ablation_bar(ablation_all$pr_auc, "PR-AUC", "PR-AUC", c(0, 1.12))
+plot_ablation_bar(ablation_all$brier, "Brier score ", "Brier(lower is better)", c(0, max(ablation_all$brier) * 1.25))
 dev.off()
 
 # ============================================================
@@ -620,5 +749,12 @@ cat("\n阈值选择规则：", THRESHOLD_RULE,
     "；C1/C2/C3 选中阈值：",
     paste(sprintf("%s=%.2f", model_ids, sapply(model_ids, function(id) selected_thresholds[[id]]$threshold)),
           collapse = ", "), "\n")
+cat("\n特征消融（validation，>60）：\n")
+print(ablation_all[, c("model", "n", "positives", "auc", "pr_auc", "brier")], row.names = FALSE)
+cat("\nC2 两套阈值方案（validation）：\n")
+print(threshold_schemes[threshold_schemes$model == "C2",
+                        c("scheme", "threshold", "tp", "fp", "fn", "tn",
+                          "precision", "recall", "f1", "alert_rate", "lift")],
+      row.names = FALSE)
 cat("RUN_TEST =", RUN_TEST, "（TRUE 时才会输出 test 指标）\n")
 cat("\n输出文件已写入 outputs/models、outputs/predictions、outputs/tables、outputs/figures\n")

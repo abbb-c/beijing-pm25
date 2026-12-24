@@ -1,0 +1,6 @@
+"model","features","n","positives","auc","pr_auc","brier"
+"原气象模型","pm25_today + month_f + TEMP + DEWP + PRES + Iws",357,233,0.738266648207116,0.833243260113593,0.189210788922624
+"加风向","pm25_today + month_f + TEMP + DEWP + PRES + Iws + wind_nw_share + wind_ne_share + wind_se_share",357,233,0.819742489270386,0.889508855155811,0.161916976344841
+"加风向+降雨","pm25_today + month_f + TEMP + DEWP + PRES + Iws + wind_nw_share + wind_ne_share + wind_se_share + rain_acc_hours_max",357,233,0.827183995569708,0.892264021678372,0.157824099708048
+"加风向+降雪","pm25_today + month_f + TEMP + DEWP + PRES + Iws + wind_nw_share + wind_ne_share + wind_se_share + snow_acc_hours_max",357,233,0.821923023674374,0.891959731586345,0.161132038128423
+"全特征 C2","pm25_today + month_f + TEMP + DEWP + PRES + Iws + wind_nw_share + wind_ne_share + wind_se_share + rain_acc_hours_max + snow_acc_hours_max",357,233,0.830160598089437,0.895552731630559,0.156510217804982
