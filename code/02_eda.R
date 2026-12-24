@@ -107,6 +107,11 @@ stopifnot(
 
 valid_pm <- daily_all[!is.na(daily_all$pm25), ]
 
+# 选模相关 EDA 仅使用 2010–2013 训练+验证期，避免使用 2014 留出期次日浓度
+daily_model_dev <- daily_model[daily_model$split != "test", ]
+daily_all_dev   <- daily_all[daily_all$year <= 2013L, ]
+valid_pm_dev    <- valid_pm[valid_pm$year <= 2013L, ]
+
 # ============================================================
 # 2. 数据质量与预处理
 # ============================================================
@@ -192,7 +197,7 @@ n_excl_target <- n_valid_days - nrow(daily_model)
 # ============================================================
 # 3. 浓度分布与阈值背景
 # ============================================================
-pm <- valid_pm$pm25
+pm <- valid_pm_dev$pm25
 
 desc_summary <- data.frame(
   metric = c("n_valid_days", "mean", "sd", "median", "q1", "q3", "iqr",
@@ -207,7 +212,7 @@ desc_summary <- data.frame(
 desc_summary$value <- round(desc_summary$value, 2)
 write.csv(desc_summary, file.path(DIR_TABLES, "desc_summary.csv"), row.names = FALSE)
 
-p_dist <- ggplot(valid_pm, aes(x = pm25)) +
+p_dist <- ggplot(valid_pm_dev, aes(x = pm25)) +
   geom_histogram(bins = 60, fill = "steelblue", colour = "white", linewidth = 0.2) +
   geom_vline(xintercept = TH_MAIN,  linetype = "dashed", colour = "firebrick", linewidth = 0.8) +
   geom_vline(xintercept = TH_EXTRA, linetype = "dashed", colour = "darkred", linewidth = 0.8) +
@@ -221,7 +226,7 @@ p_dist <- ggplot(valid_pm, aes(x = pm25)) +
            vjust = 3.5, hjust = -0.05, colour = "navy", size = 3.4) +
   annotate("text", x = median(pm), y = Inf, label = paste0("中位数 ", round(median(pm), 1)),
            vjust = 5.0, hjust = -0.05, colour = "darkgreen", size = 3.4) +
-  labs(title = "PM2.5 日均浓度分布（有效日）",
+  labs(title = "PM2.5 日均浓度分布（2010–2013 有效日）",
        subtitle = sprintf("n = %d；> %d 占 %.2f%%，> %d 占 %.2f%%",
                           length(pm), TH_MAIN, mean(pm > TH_MAIN) * 100,
                           TH_EXTRA, mean(pm > TH_EXTRA) * 100),
@@ -236,7 +241,7 @@ save_plot(p_dist, "eda_distribution.png", width = 9, height = 5.5)
 # ============================================================
 # 月度统计（仅有效日）
 monthly <- do.call(rbind, lapply(1:12, function(m) {
-  d <- valid_pm[valid_pm$month == m, ]
+  d <- valid_pm_dev[valid_pm_dev$month == m, ]
   data.frame(
     month         = m,
     days          = nrow(d),
@@ -251,46 +256,43 @@ num_cols <- c("mean", "median", "sd", "prop_gt60_pct", "prop_gt150_pct")
 monthly[, num_cols] <- round(monthly[, num_cols], 2)
 write.csv(monthly, file.path(DIR_TABLES, "desc_monthly.csv"), row.names = FALSE)
 
-# 30 天滚动均值：窗口内至少 10 个有效日才计算
+# 30 天滚动均值：窗口内至少 10 个有效日才计算（2010–2013）
 roll_n <- 30L
-roll_mean <- rep(NA_real_, nrow(daily_all))
-for (i in seq_len(nrow(daily_all))) {
+roll_mean <- rep(NA_real_, nrow(daily_all_dev))
+for (i in seq_len(nrow(daily_all_dev))) {
   idx  <- max(1L, i - roll_n + 1L):i
-  vals <- daily_all$pm25[idx]
+  vals <- daily_all_dev$pm25[idx]
   if (sum(!is.na(vals)) >= 10L) roll_mean[i] <- mean(vals, na.rm = TRUE)
 }
-daily_all$roll30 <- roll_mean
+daily_all_dev$roll30 <- roll_mean
 
-p_trend <- ggplot(daily_all, aes(x = date)) +
+p_trend <- ggplot(daily_all_dev, aes(x = date)) +
   geom_line(aes(y = pm25), colour = "grey70", linewidth = 0.3, na.rm = TRUE) +
   geom_line(aes(y = roll30), colour = "steelblue", linewidth = 1, na.rm = TRUE) +
   geom_vline(xintercept = as.Date("2013-01-01"), linetype = "dashed", colour = "grey30") +
-  geom_vline(xintercept = as.Date("2014-01-01"), linetype = "dashed", colour = "grey30") +
   annotate("text", x = as.Date("2013-01-01"), y = Inf, label = "2013 验证",
            vjust = 1.5, hjust = -0.1, size = 3.2) +
-  annotate("text", x = as.Date("2014-01-01"), y = Inf, label = "2014 测试",
-           vjust = 1.5, hjust = -0.1, size = 3.2) +
-  labs(title = "PM2.5 日均浓度时间趋势（30 天滚动均值）",
+  labs(title = "PM2.5 日均浓度时间趋势（30 天滚动均值，2010–2013）",
        x = "日期", y = "PM2.5 日均浓度（μg/m³）")+
   theme(plot.title = element_text(hjust = 0.5))
 
 save_plot(p_trend, "eda_trend.png", width = 10, height = 5)
 
 # 月份分布：箱线图 + 各月 >60 占比
-valid_pm$month_f <- factor(valid_pm$month)
+valid_pm_dev$month_f <- factor(valid_pm_dev$month)
 
-p_month_box <- ggplot(valid_pm, aes(x = month_f, y = pm25)) +
+p_month_box <- ggplot(valid_pm_dev, aes(x = month_f, y = pm25)) +
   geom_boxplot(fill = "lightblue", colour = "steelblue4",
                outlier.size = 0.5, outlier.alpha = 0.5) +
   geom_hline(yintercept = TH_MAIN,  linetype = "dashed", colour = "firebrick") +
   geom_hline(yintercept = TH_EXTRA, linetype = "dashed", colour = "darkred") +
-  labs(title = "(a) 各月 PM2.5 日均浓度分布", x = "月份", y = "PM2.5 日均浓度（μg/m³）")+
+  labs(title = "(a) 各月 PM2.5 日均浓度分布（2010–2013）", x = "月份", y = "PM2.5 日均浓度（μg/m³）")+
   theme(plot.title = element_text(hjust = 0.5))
 
 p_month_rate <- ggplot(monthly, aes(x = factor(month), y = prop_gt60_pct)) +
   geom_col(fill = "tomato", width = 0.7) +
   geom_text(aes(label = sprintf("%.1f", prop_gt60_pct)), vjust = -0.4, size = 3) +
-  labs(title = "(b) 各月 > 60 μg/m³ 天数占比", x = "月份", y = "占比（%）") +
+  labs(title = "(b) 各月 > 60 μg/m³ 天数占比（2010–2013）", x = "月份", y = "占比（%）") +
   scale_y_continuous(expand = expansion(mult = c(0, 0.15)))+
   theme(plot.title = element_text(hjust = 0.5))
 
@@ -299,15 +301,15 @@ save_plot(g_month, "eda_month.png", width = 11, height = 5)
 
 # 季节聚合：春 3-5 月、夏 6-8 月、秋 9-11 月、冬 12-2 月
 season_levels <- c("春季", "夏季", "秋季", "冬季")
-valid_pm$season <- factor(
-  ifelse(valid_pm$month %in% c(3, 4, 5), "春季",
-         ifelse(valid_pm$month %in% c(6, 7, 8), "夏季",
-                ifelse(valid_pm$month %in% c(9, 10, 11), "秋季", "冬季"))),
+valid_pm_dev$season <- factor(
+  ifelse(valid_pm_dev$month %in% c(3, 4, 5), "春季",
+         ifelse(valid_pm_dev$month %in% c(6, 7, 8), "夏季",
+                ifelse(valid_pm_dev$month %in% c(9, 10, 11), "秋季", "冬季"))),
   levels = season_levels
 )
 
 seasonly <- do.call(rbind, lapply(season_levels, function(s) {
-  d <- valid_pm[valid_pm$season == s, ]
+  d <- valid_pm_dev[valid_pm_dev$season == s, ]
   data.frame(
     season         = factor(s, levels = season_levels),
     days           = nrow(d),
@@ -321,18 +323,18 @@ seasonly <- do.call(rbind, lapply(season_levels, function(s) {
 seasonly[, num_cols] <- round(seasonly[, num_cols], 2)
 write.csv(seasonly, file.path(DIR_TABLES, "desc_season.csv"), row.names = FALSE)
 
-p_season_box <- ggplot(valid_pm, aes(x = season, y = pm25)) +
+p_season_box <- ggplot(valid_pm_dev, aes(x = season, y = pm25)) +
   geom_boxplot(fill = "lightblue", colour = "steelblue4",
                outlier.size = 0.5, outlier.alpha = 0.5) +
   geom_hline(yintercept = TH_MAIN,  linetype = "dashed", colour = "firebrick") +
   geom_hline(yintercept = TH_EXTRA, linetype = "dashed", colour = "darkred") +
-  labs(title = "(a) 各季节 PM2.5 日均浓度分布", x = "季节", y = "PM2.5 日均浓度（μg/m³）") +
+  labs(title = "(a) 各季节 PM2.5 日均浓度分布（2010–2013）", x = "季节", y = "PM2.5 日均浓度（μg/m³）") +
   theme(plot.title = element_text(hjust = 0.5))
 
 p_season_rate <- ggplot(seasonly, aes(x = season, y = prop_gt60_pct)) +
   geom_col(fill = "tomato", width = 0.6) +
   geom_text(aes(label = sprintf("%.1f", prop_gt60_pct)), vjust = -0.4, size = 3) +
-  labs(title = "(b) 各季节 > 60 μg/m³ 天数占比", x = "季节", y = "占比（%）") +
+  labs(title = "(b) 各季节 > 60 μg/m³ 天数占比（2010–2013）", x = "季节", y = "占比（%）") +
   scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
   theme(plot.title = element_text(hjust = 0.5))
 
@@ -340,14 +342,14 @@ g_season <- arrangeGrob(p_season_box, p_season_rate, ncol = 2, widths = c(1, 1))
 save_plot(g_season, "eda_season.png", width = 10, height = 5)
 
 # ============================================================
-# 5. 持续性：次日浓度 vs 当天浓度
+# 5. 持续性：次日浓度 vs 当天浓度（2010–2013 训练+验证）
 # ============================================================
-pearson_r  <- cor(daily_model$pm25_today, daily_model$pm25_next, use = "complete.obs")
-spearman_r <- cor(daily_model$pm25_today, daily_model$pm25_next,
+pearson_r  <- cor(daily_model_dev$pm25_today, daily_model_dev$pm25_next, use = "complete.obs")
+spearman_r <- cor(daily_model_dev$pm25_today, daily_model_dev$pm25_next,
                   method = "spearman", use = "complete.obs")
 
-# 日表序列的 lag 1-7 自相关（按日历日对齐，成对完整观测）
-pm_series <- daily_all$pm25
+# 日表序列的 lag 1-7 自相关（2010–2013，按日历日对齐，成对完整观测）
+pm_series <- daily_all_dev$pm25
 lag_acf <- sapply(1:7, function(k) {
   cor(pm_series[seq_len(length(pm_series) - k)],
       pm_series[(1 + k):length(pm_series)],
@@ -361,7 +363,7 @@ desc_persistence <- data.frame(
 )
 write.csv(desc_persistence, file.path(DIR_TABLES, "desc_persistence.csv"), row.names = FALSE)
 
-p_scatter <- ggplot(daily_model, aes(x = pm25_today, y = pm25_next)) +
+p_scatter <- ggplot(daily_model_dev, aes(x = pm25_today, y = pm25_next)) +
   geom_point(aes(colour = split), alpha = 0.45, size = 1.1) +
   geom_abline(slope = 1, intercept = 0, linetype = "dashed", colour = "black") +
   geom_hline(yintercept = TH_MAIN, linetype = "dotted", colour = "firebrick") +
@@ -369,7 +371,7 @@ p_scatter <- ggplot(daily_model, aes(x = pm25_today, y = pm25_next)) +
   annotate("text", x = Inf, y = Inf,
            label = sprintf("Pearson r = %.3f\nSpearman ρ = %.3f", pearson_r, spearman_r),
            hjust = 1.1, vjust = 1.3, size = 3.5) +
-  labs(title = "(a) 次日浓度 vs 当天浓度",
+  labs(title = "(a) 次日浓度 vs 当天浓度（2010–2013）",
        x = "当天 PM2.5（μg/m³）", y = "次日 PM2.5（μg/m³）")+
   theme(plot.title = element_text(hjust = 0.5))
 
@@ -378,7 +380,7 @@ p_acf <- ggplot(acf_df, aes(x = factor(lag), y = acf)) +
   geom_col(fill = "steelblue", width = 0.6) +
   geom_hline(yintercept = 0, colour = "grey30") +
   geom_text(aes(label = sprintf("%.2f", acf)), vjust = -0.4, size = 3) +
-  labs(title = "(b) 日浓度自相关", x = "滞后天数", y = "自相关系数") +
+  labs(title = "(b) 日浓度自相关（2010–2013）", x = "滞后天数", y = "自相关系数") +
   scale_y_continuous(limits = c(min(0, min(lag_acf) - 0.05), 1.05),
                      expand = expansion(mult = c(0, 0.02)))+
   theme(plot.title = element_text(hjust = 0.5))
@@ -389,9 +391,9 @@ save_plot(g_persist, "eda_persistence.png", width = 11, height = 5)
 # ============================================================
 # 6. 气象变量
 # ============================================================
-# pm2.5+month+连续气象变量相关性（降雨和降雪分析见后）
+# pm2.5+month+连续气象变量相关性（2010–2013 训练+验证；降雨和降雪分析见后）
 corr_vars <- c("pm25_today", "pm25_next", "month", "TEMP", "DEWP", "PRES", "Iws")
-corr_mat <- cor(daily_model[, corr_vars], use = "pairwise.complete.obs")
+corr_mat <- cor(daily_model_dev[, corr_vars], use = "pairwise.complete.obs")
 
 corr_out <- data.frame(variable = rownames(corr_mat), round(corr_mat, 4),
                        row.names = NULL, check.names = FALSE)
@@ -410,7 +412,7 @@ p_corr <- ggplot(corr_long, aes(x = var2, y = var1, fill = corr)) +
   geom_text(aes(label = sprintf("%.2f", corr)), size = 3.2) +
   scale_fill_gradient2(low = "steelblue", mid = "white", high = "firebrick",
                        midpoint = 0, limits = c(-1, 1)) +
-  labs(title = "变量相关矩阵（Pearson）", x = NULL, y = NULL, fill = "r") +
+  labs(title = "变量相关矩阵（Pearson，2010–2013）", x = NULL, y = NULL, fill = "r") +
   coord_fixed() +
   theme(legend.position = "right",
         axis.text.x = element_text(angle = 45, hjust = 1),
@@ -422,10 +424,10 @@ save_plot(p_corr, "eda_corr.png", width = 8, height = 6.5)
 weather_vars <- c("TEMP", "DEWP", "PRES", "Iws")
 bin_tables <- list()
 bin_plots <- lapply(weather_vars, function(v) {
-  x   <- daily_model[[v]]
+  x   <- daily_model_dev[[v]]
   br  <- unique(quantile(x, probs = seq(0, 1, 0.25), na.rm = TRUE))
   grp <- cut(x, breaks = br, include.lowest = TRUE)
-  d   <- aggregate(daily_model$pm25_today, by = list(bin = grp), FUN = mean, na.rm = TRUE)
+  d   <- aggregate(daily_model_dev$pm25_today, by = list(bin = grp), FUN = mean, na.rm = TRUE)
   names(d) <- c("bin", "mean_pm25")
   d$n <- as.integer(table(grp))
   d$var <- v
@@ -433,7 +435,7 @@ bin_plots <- lapply(weather_vars, function(v) {
   ggplot(d, aes(x = bin, y = mean_pm25)) +
     geom_col(fill = "steelblue", width = 0.55) +
     geom_text(aes(label = sprintf("%.1f", mean_pm25)), vjust = -0.4, size = 3) +
-    labs(title = paste0(v, " 四分位分组"), x = paste0(v, " 分组"), y = "PM2.5 均值") +
+    labs(title = paste0(v, " 四分位分组（2010–2013）"), x = paste0(v, " 分组"), y = "PM2.5 均值") +
     scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
     theme(axis.text.x = element_text(size = 7.5),
     plot.title = element_text(hjust = 0.5),
@@ -445,15 +447,15 @@ save_plot(g_bins, "eda_weather_bins.png", width = 11, height = 7.5)
 
 # 风向组成：按主导风向分组（并列时取顺序靠前者）
 wind_labels <- c("NW", "NE", "SE", "cv")
-wind_mat <- as.matrix(valid_pm[, c("wind_nw_share", "wind_ne_share",
-                                   "wind_se_share", "wind_cv_share")])
-valid_pm$dominant_wind <- factor(
+wind_mat <- as.matrix(valid_pm_dev[, c("wind_nw_share", "wind_ne_share",
+                                       "wind_se_share", "wind_cv_share")])
+valid_pm_dev$dominant_wind <- factor(
   wind_labels[max.col(wind_mat, ties.method = "first")],
   levels = wind_labels
 )
 
 wind_summary <- do.call(rbind, lapply(wind_labels, function(g) {
-  d <- valid_pm[valid_pm$dominant_wind == g, ]
+  d <- valid_pm_dev[valid_pm_dev$dominant_wind == g, ]
   data.frame(
     dominant_wind  = g,
     days           = nrow(d),
@@ -467,12 +469,12 @@ wind_summary[, c("mean", "median", "prop_gt60_pct", "prop_gt150_pct")] <-
   round(wind_summary[, c("mean", "median", "prop_gt60_pct", "prop_gt150_pct")], 2)
 write.csv(wind_summary, file.path(DIR_TABLES, "desc_wind.csv"), row.names = FALSE)
 
-p_wind <- ggplot(valid_pm, aes(x = dominant_wind, y = pm25)) +
+p_wind <- ggplot(valid_pm_dev, aes(x = dominant_wind, y = pm25)) +
   geom_boxplot(fill = "lightblue", colour = "steelblue4",
                outlier.size = 0.5, outlier.alpha = 0.5) +
   geom_hline(yintercept = TH_MAIN,  linetype = "dashed", colour = "firebrick") +
   geom_hline(yintercept = TH_EXTRA, linetype = "dashed", colour = "darkred") +
-  labs(title = "按主导风向分组的 PM2.5 日均浓度", x = "主导风向",
+  labs(title = "按主导风向分组的 PM2.5 日均浓度（2010–2013）", x = "主导风向",
        y = "PM2.5 日均浓度（μg/m³）") +
   theme(plot.title = element_text(hjust = 0.5))
 
@@ -481,14 +483,14 @@ save_plot(p_wind, "eda_wind.png", width = 6.5, height = 5)
 # 降水最大累计读数：按日表 rain_acc_hours_max / snow_acc_hours_max 分档
 precip_breaks <- c(-Inf, 0, 2, 5, Inf)
 precip_labels <- c("0", "1-2", "3-5", ">5")
-valid_pm$rain_bin <- cut(valid_pm$rain_acc_hours_max,
-                         breaks = precip_breaks, labels = precip_labels)
-valid_pm$snow_bin <- cut(valid_pm$snow_acc_hours_max,
-                         breaks = precip_breaks, labels = precip_labels)
+valid_pm_dev$rain_bin <- cut(valid_pm_dev$rain_acc_hours_max,
+                             breaks = precip_breaks, labels = precip_labels)
+valid_pm_dev$snow_bin <- cut(valid_pm_dev$snow_acc_hours_max,
+                             breaks = precip_breaks, labels = precip_labels)
 
 summarise_precip <- function(bin, variable) {
   do.call(rbind, lapply(levels(bin), function(g) {
-    d <- valid_pm[bin == g, ]
+    d <- valid_pm_dev[bin == g, ]
     data.frame(
       variable       = variable,
       group          = factor(g, levels = levels(bin)),
@@ -501,8 +503,8 @@ summarise_precip <- function(bin, variable) {
   }))
 }
 precip_summary <- rbind(
-  summarise_precip(valid_pm$rain_bin, "降雨最大累计读数"),
-  summarise_precip(valid_pm$snow_bin, "降雪最大累计读数")
+  summarise_precip(valid_pm_dev$rain_bin, "降雨最大累计读数"),
+  summarise_precip(valid_pm_dev$snow_bin, "降雪最大累计读数")
 )
 precip_summary[, c("mean", "median", "prop_gt60_pct", "prop_gt150_pct")] <-
   round(precip_summary[, c("mean", "median", "prop_gt60_pct", "prop_gt150_pct")], 2)
@@ -514,7 +516,7 @@ snow_sum <- precip_summary[precip_summary$variable == "降雪最大累计读数"
 p_rain <- ggplot(rain_sum, aes(x = group, y = mean)) +
   geom_col(fill = "steelblue", width = 0.65) +
   geom_text(aes(label = sprintf("%.1f", mean)), vjust = -0.4, size = 3) +
-  labs(title = "(a) 降雨最大累计读数分组", x = "rain_acc_hours_max（h）",
+  labs(title = "(a) 降雨最大累计读数分组（2010–2013）", x = "rain_acc_hours_max（h）",
        y = "当天 PM2.5 均值（μg/m³）",
        subtitle = paste0("各组天数：", paste(rain_sum$days, collapse = " / "))) +
   scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
@@ -524,7 +526,7 @@ p_rain <- ggplot(rain_sum, aes(x = group, y = mean)) +
 p_snow <- ggplot(snow_sum, aes(x = group, y = mean)) +
   geom_col(fill = "steelblue", width = 0.65) +
   geom_text(aes(label = sprintf("%.1f", mean)), vjust = -0.4, size = 3) +
-  labs(title = "(b) 降雪最大累计读数分组", x = "snow_acc_hours_max（h）",
+  labs(title = "(b) 降雪最大累计读数分组（2010–2013）", x = "snow_acc_hours_max（h）",
        y = "当天 PM2.5 均值（μg/m³）",
        subtitle = paste0("各组天数：", paste(snow_sum$days, collapse = " / "))) +
   scale_y_continuous(expand = expansion(mult = c(0, 0.15))) +
@@ -548,9 +550,9 @@ low_season_mean  <- seasonly[which.min(seasonly$mean), ]
 peak_season_rate <- seasonly[which.max(seasonly$prop_gt60_pct), ]
 low_season_rate  <- seasonly[which.min(seasonly$prop_gt60_pct), ]
 
-peak_roll_i <- which.max(daily_all$roll30)
-peak_roll_date <- daily_all$date[peak_roll_i]
-peak_roll_val  <- daily_all$roll30[peak_roll_i]
+peak_roll_i <- which.max(daily_all_dev$roll30)
+peak_roll_date <- daily_all_dev$date[peak_roll_i]
+peak_roll_val  <- daily_all_dev$roll30[peak_roll_i]
 
 weather_cor <- corr_mat[c("TEMP", "DEWP", "PRES", "Iws"), "pm25_today"]
 strong_cor_var <- names(which.max(abs(weather_cor)))
@@ -589,35 +591,37 @@ findings <- c(
   "",
   "> 由 `code/02_eda.R` 自动生成；所有数字来自 `data/processed/daily_all.csv` 与 `daily_model.csv` 的实测计算。",
   "",
+  "> 范围说明：第 1–2 节为全期（2010–2014）数据质量与样本筛选；第 3–8 节均仅使用 2010–2013（训练+验证）数据，不使用 2014 留出期。",
+  "",
   "## 1. 数据质量（`eda_missing.png`）",
-  sprintf("- 按年缺失率：%s。",
+  sprintf("- 全期（2010–2014）按年缺失率：%s。",
           paste(sprintf("%d 年 %s%%", missing_year$year, fmt(missing_year$missing_rate_pct)), collapse = "，")),
-  sprintf("- 共 %d 天有效小时数不足 %d 小时被剔除。", n_excl_feat, MIN_HOURS),
+  sprintf("- 全期共 %d 天有效小时数不足 %d 小时被剔除。", n_excl_feat, MIN_HOURS),
   "",
   "## 2. 样本筛选",
-  sprintf("- 原始小时记录 %s 小时 → 日历日 %d 天 → 有效日 %d 天（排除 %d）→ 日表 %d 条（排除 %d）。",
+  sprintf("- 全期筛选：原始小时记录 %s 小时 → 日历日 %d 天 → 有效日 %d 天（排除 %d）→ 日表 %d 条（排除 %d）。",
           format(n_hours_raw, big.mark = ","),  nrow(daily_all),
           n_valid_days, n_excl_feat, nrow(daily_model), n_excl_target),
   "",
-  "## 3. 浓度分布（`eda_distribution.png`）",
-  sprintf("- 有效日 PM2.5 均值 %s、中位数 %s、最大值 %s μg/m³；> %d 占 %s%%，> %d 占 %s%%。",
+  "## 3. 浓度分布（`eda_distribution.png`，2010–2013）",
+  sprintf("- 2010–2013 有效日 PM2.5 均值 %s、中位数 %s、最大值 %s μg/m³；> %d 占 %s%%，> %d 占 %s%%。",
           fmt(mean(pm), 1), fmt(median(pm), 1), fmt(max(pm), 0),
           TH_MAIN, fmt(mean(pm > TH_MAIN) * 100), TH_EXTRA, fmt(mean(pm > TH_EXTRA) * 100)),
-  sprintf("- 以上按全部 %d 个有效日统计；日表（%d 条）的 >60 占比为 %s%%。",
-          length(pm), nrow(daily_model), fmt(mean(daily_model$high_pm25_next) * 100)),
+  sprintf("- 以上按 2010–2013（训练+验证）全部 %d 个有效日统计；同范围日表（%d 条）的 >60 占比为 %s%%。",
+          length(pm), nrow(daily_model_dev), fmt(mean(daily_model_dev$high_pm25_next) * 100)),
   "",
-  "## 4. 时间趋势（`eda_trend.png`）",
-  sprintf("- 30 天滚动均值最高点出现在 %s，约为 %s μg/m³。",
+  "## 4. 时间趋势（`eda_trend.png`，2010–2013）",
+  sprintf("- 2010–2013（训练+验证）30 天滚动均值最高点出现在 %s，约为 %s μg/m³。",
           format(peak_roll_date, "%Y-%m-%d"), fmt(peak_roll_val, 1)),
   "",
-  "## 5. 月份分布（`eda_month.png`）",
+  "## 5. 月份分布（`eda_month.png`，2010–2013）",
   sprintf("- 月均浓度最高为 %d 月（%s μg/m³），最低为 %d 月（%s μg/m³）。",
           peak_month$month, fmt(peak_month$mean, 1), low_month$month, fmt(low_month$mean, 1)),
   sprintf("- 超过 %d μg/m³ 占比最高的月份是 %d 月（%s%%），最低的是 %d 月（%s%%）；各月均在 %s%% 以上。",
           TH_MAIN, peak_rate$month, fmt(peak_rate$prop_gt60_pct),
           low_rate$month, fmt(low_rate$prop_gt60_pct), fmt(min(monthly$prop_gt60_pct))),
   "",
-  "## 6. 季节聚合（`eda_season.png`）",
+  "## 6. 季节聚合（`eda_season.png`，2010–2013）",
   sprintf("- 按春（3-5 月）/ 夏（6-8 月）/ 秋（9-11 月）/ 冬（12-2 月）聚合，季均浓度最高的是%s（%s μg/m³），最低的是%s（%s μg/m³）。",
           peak_season_mean$season, fmt(peak_season_mean$mean, 1),
           low_season_mean$season, fmt(low_season_mean$mean, 1)),
@@ -626,11 +630,14 @@ findings <- c(
           low_season_rate$season, fmt(low_season_rate$prop_gt60_pct)),
   "",
   "## 7. 持续性（`eda_persistence.png`）",
-  sprintf("- 当天与次日浓度 Pearson r = %s（与日序列 lag 1 自相关相同），Spearman ρ = %s；lag 2 降至 %s，lag 7 为 %s。",
-          fmt(pearson_r, 3), fmt(spearman_r, 3), fmt(lag_acf[2], 3), fmt(lag_acf[7], 3)),
+  sprintf("- 2010–2013（训练+验证，n = %d）当天与次日浓度 Pearson r = %s（与 2010–2013 日序列 lag 1 自相关相同），Spearman ρ = %s；lag 2 降至 %s，lag 7 为 %s。",
+          nrow(daily_model_dev), fmt(pearson_r, 3), fmt(spearman_r, 3),
+          fmt(lag_acf[2], 3), fmt(lag_acf[7], 3)),
   "",
-  "## 8. 气象变量",
+  "## 8. 气象变量（2010–2013 训练+验证）",
   "### 8.1 连续气象变量相关性（`eda_corr.png`）",
+  sprintf("- 以下相关仅使用 2010–2013（训练+验证，n = %d）日表，不含 2014 留出期。",
+          nrow(daily_model_dev)),
   sprintf("- 与当天 PM2.5 线性相关绝对值最大的气象变量是 %s（r = %s），最小的是 %s（r = %s），%s。",
           strong_cor_var, fmt(weather_cor[strong_cor_var], 2),
           weak_cor_var, fmt(weather_cor[weak_cor_var], 2), weather_cor_note),
@@ -656,13 +663,13 @@ findings <- c(
   "- `desc_hours_distribution.csv`：每日有效小时数频数分布",
   "- `desc_missing_by_year.csv`：按年缺失率与无效日数",
   "- `desc_missing_by_month.csv`：按月缺失率与无效日数",
-  "- `desc_summary.csv`：PM2.5 描述统计",
-  "- `desc_monthly.csv`：各月样本数、均值、中位数、>60 / >150 占比",
-  "- `desc_season.csv`：各季节样本数、均值、中位数、>60 / >150 占比",
-  "- `desc_persistence.csv`：Pearson / Spearman 相关与 lag 1-7 自相关",
-  "- `desc_corr.csv`：Pearson 相关矩阵",
-  "- `desc_wind.csv`：按主导风向分组的统计",
-  "- `desc_precip.csv`：按降雨 / 降雪最大累计读数分组的统计"
+  "- `desc_summary.csv`：2010–2013 训练+验证期 PM2.5 描述统计",
+  "- `desc_monthly.csv`：2010–2013 训练+验证期各月样本数、均值、中位数、>60 / >150 占比",
+  "- `desc_season.csv`：2010–2013 训练+验证期各季节样本数、均值、中位数、>60 / >150 占比",
+  "- `desc_persistence.csv`：2010–2013 训练+验证期的 Pearson / Spearman 相关与 lag 1-7 自相关",
+  "- `desc_corr.csv`：2010–2013 训练+验证期的 Pearson 相关矩阵",
+  "- `desc_wind.csv`：2010–2013 训练+验证期按主导风向分组的统计",
+  "- `desc_precip.csv`：2010–2013 训练+验证期按降雨 / 降雪最大累计读数分组的统计"
 )
 
 con <- file(file.path("docs", "eda_findings.md"), open = "w", encoding = "UTF-8")
