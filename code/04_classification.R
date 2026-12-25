@@ -44,7 +44,7 @@ suppressPackageStartupMessages(library(pROC))
 
 # ---- 本脚本的可调开关 ----
 # 测试集开关：方案冻结并写入 docs/frozen.md 之前必须保持 FALSE。
-RUN_TEST <- FALSE
+RUN_TEST <- TRUE
 # 阈值规则："f1"或 "recall80"（召回率 >= MIN_RECALL 下取精确率最高）。
 THRESHOLD_RULE <- "recall80"
 MIN_RECALL <- 0.80
