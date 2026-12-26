@@ -1,7 +1,7 @@
 C 部分：高污染分类建模、优化与模型解读
 
 说明：本文件只覆盖 C 负责的分类任务，包括分类建模、特征与阈值优化、性能评估、模型解读及 AI 使用说明，不重复 A 的数据准备、B 的回归模型和 D 的原型实现。
-当前结果均来自 2010–2012 年训练集（957 条）和 2013 年验证集（357 条），未读取 2014 年测试集；RUN_TEST 为 FALSE，2014 测试评估待全组冻结并打标签后再开启。
+验证结果来自 2010–2012 年训练集（957 条）和 2013 年验证集（357 条）；2014 年独立测试在方案冻结后通过显式 --split=test 单独运行一次，结果单独保存，见 docs 目录 frozen.md 的测试记录。默认运行只处理训练集和验证集，不覆盖测试产物。
 
 一、研究问题与任务定义
 
@@ -104,12 +104,14 @@ ROC 与 PR 图中，左上和右上为 C1 与 C2 在 >60 下的 ROC 与 PR，C2 
 
 （二）复现与产物
 
-在仓库根目录运行命令：Rscript code 目录下的 04_classification.R。
+在仓库根目录运行默认命令：Rscript code 目录下的 04_classification.R，只处理 train 和 validation。
+如需运行 2014 独立测试，显式执行：Rscript code 目录下的 04_classification.R --split=test。
 
 主要产物：
 
 预测结果：outputs 目录 predictions 子目录下的 clf_c1.csv、clf_c2.csv、clf_c3.csv，包含 C1、C2、C3，仅 train 和 validation。
-指标汇总：outputs 目录 tables 子目录下的 clf_metrics.csv。
+测试预测结果：outputs 目录 predictions 子目录下的 clf_c1_test.csv、clf_c2_test.csv、clf_c3_test.csv，仅含 2014 test 行。
+指标汇总：outputs 目录 tables 子目录下的 clf_metrics.csv（train 和 validation）与 clf_test_metrics.csv（仅 test）。
 特征消融表：outputs 目录 tables 子目录下的 clf_feature_ablation.csv。
 两套阈值方案：outputs 目录 tables 子目录下的 clf_threshold_schemes.csv。
 阈值扫描明细：outputs 目录 tables 子目录下的 clf_threshold.csv。
