@@ -277,4 +277,4 @@ run_regression <- function() {
   invisible(comparison)
 }
 
-run_regression()
+if (sys.nframe() == 0L) run_regression()

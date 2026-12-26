@@ -177,6 +177,18 @@ M8 在浓度原尺度上拟合普通多元线性回归，共 14 个回归项（�
 - [回放文件](../outputs/predictions/reg_replay.csv)包含 M1–M8。D 可筛选 `model == "M8"`，按 `target_date` 和 `split` 匹配分类文件。[三个联调样例](examples/reg_replay_example.csv)沿用 C2 样例的目标日期。2013-01-01 的 M8 预测为 44.72 μg/m³。
 - [M8 逐日预测](../outputs/predictions/reg_m8.csv)、[模型文件](../outputs/models/reg_m8.rds)和[回归指标](../outputs/tables/reg_compare.csv)仅涉及训练和验证。诊断包括[残差与拟合值](../outputs/figures/reg_resid_fitted.png)、[残差自相关](../outputs/figures/reg_resid_acf.png)、[Cook 距离](../outputs/figures/reg_resid_cook.png)、[系数区间](../outputs/tables/reg_coefficients.csv)和 [VIF](../outputs/tables/reg_vif.csv)。M8 训练残差的一日自相关约为 −0.010。
 
+## B 回归独立测试与回放核对
+
+基于 model-freeze-v1 的训练期 M8 模型，在仓库根目录单独运行 `Rscript code/03_regression_test.R`。沿用冻结的中心化参数和系数。2014 年按目标日计 350 条，M8 的 MAE 为 32.94 μg/m³，RMSE 为 47.18 μg/m³，R² 为 0.665。同期 M1 延续基线的 MAE 为 51.53 μg/m³，RMSE 为 72.91 μg/m³，R² 为 0.199。见[测试汇总](../outputs/tables/reg_test.csv)和[M8 测试逐日预测](../outputs/predictions/reg_m8_test.csv)。
+
+在 b93da2b 的 Shiny 页面用 Edge 回放 2013 年验证日期，逐日核对 reg_replay.csv 的 M8、clf_c2.csv 的 C2 和 daily_model.csv 的实测值。页面数值均与文件按显示精度取舍后的结果一致。报警条件为概率 ≥60%，实测高浓度条件为日均浓度 >60 μg/m³。切换日期后实测自动隐藏，点击“查看实测”后显示对应日期的结果。
+
+| 目标日 | M8 预测（μg/m³） | C2 概率 | 实测（μg/m³） | 页面判断 |
+| --- | ---: | ---: | ---: | --- |
+| 2013-01-01 | 44.72 | 58.4% | 16.50 | 未触发，正确 |
+| 2013-01-08 | 150.84 | 60.3% | 131.75 | 触发，正确 |
+| 2013-01-24 | 102.14 | 93.3% | 28.92 | 触发，误报 |
+
 ## C 分类 2014 年独立测试结果（2026-12-25）
 
 在冻结 1 方案、2026-12-25 确认并打 `model-freeze-v1` 标签之后，才通过显式命令 `Rscript code/04_classification.R --split=test` 运行一次测试入口（默认运行只处理 train + validation）。模型、特征和阈值均沿用冻结配置（C1 0.50、C2 0.60、C3 0.17），未根据 2014 测试结果调整任何参数。2014 测试集为 350 天：C1/C2 的正例 217 天（62.0%），C3 的正例 62 天（17.7%）。
