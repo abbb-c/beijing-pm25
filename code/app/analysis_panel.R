@@ -171,9 +171,12 @@ project_analysis <- function(repo_dir, config) {
           tags$article(
             tags$h3("M8 · 浓度斜率"),
             if (length(reg_slope) == 1L && is.finite(reg_slope)) {
-              tags$p(sprintf(paste0("与当天加权浓度交互的变量取训练期均值，其他特征固定时，",
-                                   "当天加权浓度每增加 10 μg/m³，拟合的次日浓度约增加 %.2f μg/m³。"),
-                             10 * reg_slope))
+              tagList(
+                tags$p(paste0("M8 先把各特征减去训练期均值，再构造交互项。晚间西北风占比、",
+                              "晚间气压变化和晚间 PM₂.₅ 变化取各自训练期均值时，中心化后的值均为 0。")),
+                tags$p(sprintf(paste0("在此条件下，其他特征固定，当天加权浓度每增加 10 μg/m³，",
+                                      "拟合的次日浓度约增加 %.2f μg/m³。"), 10 * reg_slope))
+              )
             } else unavailable_result()
           ),
           tags$article(
