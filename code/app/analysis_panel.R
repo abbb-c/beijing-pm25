@@ -67,6 +67,14 @@ project_analysis <- function(repo_dir, config) {
 
   reg <- read_result(tables, "reg_compare.csv", c("model", "split", "MAE", "RMSE", "R2"))
   reg_validation <- regression_rows(reg[reg$split %in% "validation", ], c("M1", "M7", "M8"))
+  ablation <- read_result(tables, "clf_feature_ablation.csv", c("model", "auc", "pr_auc", "brier"))
+  ablation <- select_models(ablation, c("原气象模型", "加风向", "全特征 C2"))
+  if (!is.null(ablation)) {
+    ablation <- data.frame(
+      model = ablation$model, auc = sprintf("%.3f", ablation$auc),
+      pr_auc = sprintf("%.3f", ablation$pr_auc), brier = sprintf("%.3f", ablation$brier)
+    )
+  }
   schemes <- read_result(tables, "clf_threshold_schemes.csv",
                          c("model", "scheme", "threshold", "precision", "recall", "f1", "fp", "fn"))
   thresholds <- schemes[schemes$model %in% "C2" & schemes$scheme %in% c("max_f1", "recall80"), ]
@@ -125,7 +133,16 @@ project_analysis <- function(repo_dir, config) {
         tags$h2("样本筛选与配对"),
         tags$p(sprintf("每天至少 %d 小时有有效 PM₂.₅ 观测才计算日均值。特征日和次日均需满足门槛，按相邻日配对。",
                        config$MIN_HOURS)),
-        result_table(counts, "2010–2014 年数据筛选结果", c("筛选步骤", "数量"))
+        result_table(counts, "2010–2014 年数据筛选结果", c("筛选步骤", "数量")),
+        tags$details(
+          class = "analysis-details",
+          tags$summary("查看缺失分布与异常值处理"),
+          existing_figure(
+            figures, "eda_missing.png", "按年份和月份统计的小时观测缺失率及每日观测覆盖",
+            "2010–2012 年的小时缺失率高于 2013–2014 年。日均值使用当日有效小时，覆盖不足的日期不参与配对。"
+          ),
+          tags$p("原始记录中有两条 PM₂.₅ 为 0 的观测，均在 2012 年 9 月 28 日。核查后保留并在数据字典中记录。")
+        )
       ),
       tags$section(
         id = "data-explore", class = "analysis-section",
@@ -138,6 +155,8 @@ project_analysis <- function(repo_dir, config) {
         tags$h2("2013 年验证与优化"),
         tags$p("M1 为持续性基线，M7 使用日级特征。按验证集 RMSE 比较候选后选择使用日内特征的 M8。"),
         result_table(reg_validation, "回归模型对比", reg_columns),
+        tags$p("固定 2013 年验证日期和高浓度标签，比较加入风向和雨雪累计读数前后的分类表现。"),
+        result_table(ablation, "C2 特征对比", c("特征方案", "AUC", "PR-AUC", "Brier")),
         tags$p("C2 在召回率达到 80% 的候选阈值中选取精确率最高的阈值。表中误报和漏报来自同一批验证日期。"),
         result_table(thresholds, "C2 报警阈值对比",
                      c("规则", "概率阈值", "精确率", "召回率", "F1", "误报", "漏报")),
@@ -174,6 +193,14 @@ project_analysis <- function(repo_dir, config) {
         tags$p("C1 与 C2 使用同一高浓度标签。C3 使用重污染敏感性口径。"),
         result_table(clf_test, "分类 · 统一测试指标",
                      c("模型", "标签（μg/m³）", "报警概率阈值", "AUC", "精确率", "召回率", "F1", "误报", "漏报")),
+        tags$aside(
+          class = "analysis-limitations",
+          tags$h3("应用局限"),
+          tags$ul(
+            tags$li("M8 在 2013 年验证期低估了部分突升日的污染峰值。"),
+            tags$li("C2 在 2014 年测试期的平均预测概率为 69.6%，实际高浓度日占 62.0%，平均概率偏高。")
+          )
+        ),
         tags$p(
           class = "analysis-source",
           tags$a(

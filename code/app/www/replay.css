@@ -414,3 +414,22 @@ body {
 @media (max-width: 600px) {
   .analysis-section { padding: 16px; }
 }
+
+.analysis-details {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+
+.analysis-details summary {
+  width: fit-content;
+  color: var(--blue);
+  cursor: pointer;
+  font-weight: 650;
+}
+
+.analysis-details img { max-width: 650px; }
+.analysis-details p { margin: 10px 0 0; }
+.analysis-limitations { margin: 12px 0; color: var(--muted); }
+.analysis-limitations h3 { color: var(--ink); }
+.analysis-limitations ul { margin: 0; padding-left: 1.4em; }

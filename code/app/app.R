@@ -168,7 +168,7 @@ replay_panel <- tabPanel(
     ),
     tags$p(
       class = "replay-muted replay-footnote",
-      sprintf("高浓度回测阈值 · 日均 > %s μg/m³", config$TH_MAIN)
+      sprintf("北京单站历史回放 · 用于次日风险提示 · 高浓度回测阈值为日均 > %s μg/m³", config$TH_MAIN)
     )
   )
 )
