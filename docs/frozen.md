@@ -176,3 +176,9 @@ M8 在浓度原尺度上拟合普通多元线性回归，共 14 个回归项（�
 - 在仓库根目录运行 `Rscript code/03_regression.R`。脚本版本以提交记录中的 `code/03_regression.R` 和 `code/03_intraday_features.R` 为准。
 - [回放文件](../outputs/predictions/reg_replay.csv)包含 M1–M8。D 可筛选 `model == "M8"`，按 `target_date` 和 `split` 匹配分类文件。[三个联调样例](examples/reg_replay_example.csv)沿用 C2 样例的目标日期。2013-01-01 的 M8 预测为 44.72 μg/m³。
 - [M8 逐日预测](../outputs/predictions/reg_m8.csv)、[模型文件](../outputs/models/reg_m8.rds)和[回归指标](../outputs/tables/reg_compare.csv)仅涉及训练和验证。诊断包括[残差与拟合值](../outputs/figures/reg_resid_fitted.png)、[残差自相关](../outputs/figures/reg_resid_acf.png)、[Cook 距离](../outputs/figures/reg_resid_cook.png)、[系数区间](../outputs/tables/reg_coefficients.csv)和 [VIF](../outputs/tables/reg_vif.csv)。M8 训练残差的一日自相关约为 −0.010。
+
+## B 回归独立测试与回放核对
+
+基于 model-freeze-v1 的训练期 M8 模型，在仓库根目录单独运行 `Rscript code/03_regression_test.R`。沿用冻结的中心化参数和系数。2014 年按目标日计 350 条，M8 的 MAE 为 32.94 μg/m³，RMSE 为 47.18 μg/m³，R² 为 0.665。同期 M1 延续基线的 MAE 为 51.53 μg/m³，RMSE 为 72.91 μg/m³，R² 为 0.199。见[测试汇总](../outputs/tables/reg_test.csv)和[M8 测试逐日预测](../outputs/predictions/reg_m8_test.csv)。
+
+在 b93da2b 的 Shiny 数据读取与显示格式化代码中核对验证日 2013-01-01，reg_replay.csv 的 M8 预测 44.7248701289404 μg/m³ 显示为 44.72 μg/m³。
