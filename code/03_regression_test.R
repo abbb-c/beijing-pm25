@@ -19,6 +19,7 @@ results <- data.frame(model = "M8", split = rows$split, target_date = rows$targe
                       y_true = rows$pm25_next, y_pred = unname(pred))
 baseline <- transform(results, model = "M1", y_pred = rows$pm25_today)
 scores <- rbind(regression_metrics(baseline), regression_metrics(results))
+write.csv(baseline, file.path(DIR_PREDICTIONS, "reg_m1_test.csv"), row.names = FALSE)
 write.csv(results, file.path(DIR_PREDICTIONS, "reg_m8_test.csv"), row.names = FALSE)
 write.csv(scores, file.path(DIR_TABLES, "reg_test.csv"), row.names = FALSE)
 print(scores)
