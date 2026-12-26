@@ -18,42 +18,45 @@ Song Chen (2015), [Beijing PM2.5](https://archive.ics.uci.edu/dataset/381/beijin
 
 ## 小组协作
 
-组员分工待定。项目包含数据处理与探索、浓度回归、预警分类和 Shiny 原型四项工作。
+| 成员 | 分工 | 代表交付 |
+|---|---|---|
+| A（HRX） | 共享日表、EDA、独立复现 | [气象字段](https://github.com/abbb-c/beijing-pm25/pull/7) · [EDA](https://github.com/abbb-c/beijing-pm25/pull/16) |
+| B（ZRY） | 浓度回归、诊断与独立测试 | [M8 回归](https://github.com/abbb-c/beijing-pm25/pull/11) · [回归测试](https://github.com/abbb-c/beijing-pm25/pull/19) |
+| C（ZZY） | 高浓度分类、概率阈值与独立测试 | [分类模型](https://github.com/abbb-c/beijing-pm25/pull/10) · [分类测试](https://github.com/abbb-c/beijing-pm25/pull/18) |
+| D（组长） | Shiny 原型、统一评估与系统验收 | [预测接入](https://github.com/abbb-c/beijing-pm25/pull/12) · [统一测试结果](https://github.com/abbb-c/beijing-pm25/pull/20) |
 
-## 复现 EDA
+## 运行 Shiny 原型
 
-首次运行前在 R 中执行 `install.packages(c("ggplot2", "scales", "gridExtra"))`，然后在仓库根目录运行：
+首次运行在 R 中安装依赖。
 
-```sh
-Rscript code/02_eda.R
+```r
+install.packages(c("shiny", "ggplot2", "scales", "gridExtra", "pROC"))
 ```
 
-脚本会生成 `outputs/figures/eda_*.png`、`outputs/tables/desc_*.csv` 和 `docs/eda_findings.md`。`code/run_all.R` 也会自动调用该脚本，因此完整复现前需安装上述三个包。
-
-## 运行历史回放原型
-
-首次运行前在 R 中执行 `install.packages("shiny")`。然后在仓库根目录打开 R，运行：
+在仓库根目录打开 R 并运行。
 
 ```r
 shiny::runApp("code/app")
 ```
 
-选择目标日可查看前一天的观测、次日预测浓度、高浓度概率和预警状态。点击「查看实测」后可对照次日实测。页面开放训练期和验证期的日期，并读取仓库中的逐日预测与选定阈值。
+- **历史回放**开放训练期和验证期日期，展示前一天的已知观测、次日预测浓度、高浓度概率和预警状态。点击「查看实测」可以对照目标日实测。默认使用 M8 与 C2，缺少 M8 时读取 M7。
+- **数据与模型评估**展示样本筛选、浓度持续性、2013 年验证集的模型与阈值对照、参数解读，以及 2014 年独立测试结果。页面使用脚本已生成的图表和指标。
+- 可以按[系统验收记录](docs/system_acceptance.md)复查两个验证期回放案例。
 
-回归回放优先读取 [PR #11](https://github.com/abbb-c/beijing-pm25/pull/11) 的 M8 预测。预测表尚无 M8 时使用 M7。选定模型缺少某个日期的预测时，页面显示「暂无预测」。
+## 从原始数据复现
 
-如需重新生成回放数据，先在 R 中执行 `install.packages("pROC")`，再从仓库根目录运行：
+在仓库根目录执行以下命令，从原始小时数据重建共享日表、EDA 图表、训练与验证预测以及验证集汇总。重新启动 Shiny 后会读取重建产物。
 
 ```sh
-Rscript code/01_prepare_daily.R
-Rscript code/03_regression.R
-Rscript code/04_classification.R
+Rscript code/run_all.R
 ```
 
-重新启动 Shiny 后会读取生成的文件。以上流程用于训练期和验证期，2014 年最终测试待全组冻结方案后单独运行：
+2014 年留出测试有独立入口。若只需用已提交的测试预测复算最终汇总，仅运行最后一条命令。冻结方案见[冻结记录](docs/frozen.md)。
 
 ```sh
+Rscript code/03_regression_test.R
 Rscript code/04_classification.R --split=test
+Rscript code/05_evaluate.R --split=test
 ```
 
-该命令只把测试预测写入 `outputs/predictions/clf_c1_test.csv`、`clf_c2_test.csv`、`clf_c3_test.csv`，把测试指标写入 `outputs/tables/clf_test_metrics.csv`；默认的 `Rscript code/04_classification.R` 只运行 train + validation，不会覆盖这些测试产物。
+统一结果见 [2014 年最终测试指标](outputs/tables/final_metrics_test.csv)。报告和 PPT 使用此表；2013 年指标用于解释选模与概率阈值。
