@@ -108,12 +108,13 @@ weather_readout <- function(label, value, unit = NULL, label_hint = NULL) {
   )
 }
 
-ui <- fluidPage(
-  lang = "zh-CN",
-  title = "北京 PM₂.₅ 历史回放",
-  tags$head(tags$link(rel = "stylesheet", href = "replay.css")),
-  tags$main(
-    class = "replay-page",
+analysis_env <- new.env()
+sys.source(file.path(repo_dir, "code", "app", "analysis_panel.R"), envir = analysis_env)
+
+replay_panel <- tabPanel(
+  "历史回放",
+  value = "replay",
+  tagList(
     tags$header(
       class = "station-header",
       tags$div(
@@ -169,6 +170,16 @@ ui <- fluidPage(
       class = "replay-muted replay-footnote",
       sprintf("高浓度回测阈值 · 日均 > %s μg/m³", config$TH_MAIN)
     )
+  )
+)
+
+ui <- fluidPage(
+  lang = "zh-CN",
+  title = "北京 PM₂.₅ 预测与预警",
+  tags$head(tags$link(rel = "stylesheet", href = "replay.css")),
+  tags$main(
+    class = "replay-page",
+    tabsetPanel(id = "project_view", replay_panel, analysis_env$project_analysis(repo_dir, config))
   )
 )
 
