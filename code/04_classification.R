@@ -15,13 +15,20 @@
 #   outputs/predictions/clf_c1.csv / clf_c2.csv / clf_c3.csv
 #       列：model, split, target_date, y_true, y_prob
 #   outputs/tables/clf_threshold.csv      验证集阈值扫描明细（含 selected 标记）
-#   outputs/tables/clf_metrics.csv        各模型 × 各 split 的判别 / 阈值指标
+#   outputs/tables/clf_metrics.csv        各模型 × train/validation 的判别 / 阈值指标
 #   outputs/tables/clf_calibration.csv    验证集校准分箱
 #   outputs/tables/clf_coef_or.csv        系数、OR 及 95% Wald 置信区间
 #   outputs/tables/clf_scenario.csv       概率场景表（月份 × 当天浓度分位）
 #   outputs/figures/clf_roc_pr.png        ROC / PR 曲线
 #   outputs/figures/clf_calibration.png   校准曲线
 #   outputs/figures/clf_threshold_c2.png  阈值—指标曲线（C2）
+#
+# 测试入口（仅显式指定 --split=test 时；测试产物单独保存，不被默认运行覆盖）：
+#   outputs/predictions/clf_c1_test.csv / clf_c2_test.csv / clf_c3_test.csv
+#       列同 clf_*.csv，仅含 2014 test 行
+#   outputs/tables/clf_test_metrics.csv   仅 2014 test 指标
+#   默认命令：Rscript code/04_classification.R
+#   测试命令：Rscript code/04_classification.R --split=test
 
 # ============================================================
 # 0. 加载配置、检查运行环境
@@ -43,8 +50,15 @@ for (d in c(DIR_MODELS, DIR_PREDICTIONS, DIR_TABLES, DIR_FIGURES)) {
 suppressPackageStartupMessages(library(pROC))
 
 # ---- 本脚本的可调开关 ----
-# 测试集开关：方案冻结并写入 docs/frozen.md 之前必须保持 FALSE。
-RUN_TEST <- FALSE
+# 测试集入口：默认 FALSE，仅运行 train + validation；必须显式传 --split=test 才评估 2014。
+# 测试预测和测试指标单独保存为 clf_*_test.csv / clf_test_metrics.csv，默认运行不会覆盖它们。
+cli_args <- commandArgs(trailingOnly = TRUE)
+bad_args <- setdiff(cli_args, "--split=test")
+if (length(bad_args) > 0) {
+  stop("未知参数：", paste(bad_args, collapse = " "),
+       "\n用法：Rscript code/04_classification.R [--split=test]")
+}
+RUN_TEST <- "--split=test" %in% cli_args
 # 阈值规则："f1"或 "recall80"（召回率 >= MIN_RECALL 下取精确率最高）。
 THRESHOLD_RULE <- "recall80"
 MIN_RECALL <- 0.80
@@ -100,7 +114,7 @@ stopifnot(
 )
 
 if (!RUN_TEST && any(dat$split == "test")) {
-  message("提示：RUN_TEST = FALSE，脚本不会读取或评估 test 集结果。")
+  message("提示：默认只运行 train + validation；如需评估 2014 test，请显式运行：Rscript code/04_classification.R --split=test")
 }
 
 # ============================================================
@@ -167,16 +181,11 @@ mods <- lapply(model_ids, function(id) {
 names(mods) <- model_ids
 
 # ============================================================
-# 4. 预测：训练集 + 验证集（测试集仅在冻结后开启）
-#    不查看测试集时，连预测也不生成，避免无意中泄露最终结果。
+# 4. 预测：默认只生成 train + validation；test 仅在显式 --split=test 时单独生成
+#    测试集预测单独保存到 clf_*_test.csv，默认运行不会读取或覆盖测试产物。
 # ============================================================
-incl_splits <- c("train", "validation")
-if (RUN_TEST) incl_splits <- c(incl_splits, "test")
-
-pred_dat <- dat[dat$split %in% incl_splits, ]
-
-preds <- lapply(model_ids, function(id) {
-  d <- pred_dat
+make_preds <- function(d, id) {
+  d <- d
   d$y_prob <- predict(mods[[id]], newdata = d, type = "response")
   d$y_true <- d[[outcomes[[id]]]]
   out <- data.frame(
@@ -190,8 +199,18 @@ preds <- lapply(model_ids, function(id) {
   out <- out[order(out$target_date), ]
   rownames(out) <- NULL
   out
-})
+}
+
+pred_dat <- dat[dat$split %in% c("train", "validation"), ]
+preds <- lapply(model_ids, function(id) make_preds(pred_dat, id))
 names(preds) <- model_ids
+
+test_preds <- NULL
+if (RUN_TEST) {
+  test_dat <- dat[dat$split == "test", ]
+  test_preds <- lapply(model_ids, function(id) make_preds(test_dat, id))
+  names(test_preds) <- model_ids
+}
 
 # ============================================================
 # 5. 阈值扫描与选择
@@ -332,49 +351,63 @@ auc_roc <- function(y, p) {
   as.numeric(auc(roc(y, p, levels = c(0, 1), direction = "<", quiet = TRUE)))
 }
 
+build_metric_row <- function(id, sp, dsub, sel) {
+  y <- dsub$y_true
+  p <- dsub$y_prob
+  s_sel <- conf_stats(y, p, sel$threshold)
+  s_05  <- conf_stats(y, p, 0.50)
+  data.frame(
+    model       = id,
+    outcome     = outcomes[[id]],
+    split       = sp,
+    n           = nrow(dsub),
+    positives   = sum(y == 1L),
+    prevalence  = mean(y == 1L),
+    auc         = auc_roc(y, p),
+    pr_auc      = pr_auc_ap(y, p),
+    brier       = mean((p - y)^2),
+    threshold   = sel$threshold,
+    precision   = s_sel[["precision"]],
+    recall      = s_sel[["recall"]],
+    f1          = s_sel[["f1"]],
+    specificity = s_sel[["specificity"]],
+    fpr         = s_sel[["fpr"]],
+    alert_rate  = s_sel[["alert_rate"]],
+    lift        = s_sel[["lift"]],
+    tp          = as.integer(s_sel[["tp"]]),
+    fp          = as.integer(s_sel[["fp"]]),
+    fn          = as.integer(s_sel[["fn"]]),
+    tn          = as.integer(s_sel[["tn"]]),
+    precision_05 = s_05[["precision"]],
+    recall_05    = s_05[["recall"]],
+    f1_05        = s_05[["f1"]],
+    alert_rate_05 = s_05[["alert_rate"]],
+    stringsAsFactors = FALSE
+  )
+}
+
 metric_rows <- list()
 for (id in model_ids) {
   sel <- selected_thresholds[[id]]
   for (sp in unique(preds[[id]]$split)) {
     dsub <- preds[[id]][preds[[id]]$split == sp, ]
-    y <- dsub$y_true
-    p <- dsub$y_prob
-
-    s_sel <- conf_stats(y, p, sel$threshold)
-    s_05  <- conf_stats(y, p, 0.50)
-
-    metric_rows[[length(metric_rows) + 1L]] <- data.frame(
-      model       = id,
-      outcome     = outcomes[[id]],
-      split       = sp,
-      n           = nrow(dsub),
-      positives   = sum(y == 1L),
-      prevalence  = mean(y == 1L),
-      auc         = auc_roc(y, p),
-      pr_auc      = pr_auc_ap(y, p),
-      brier       = mean((p - y)^2),
-      threshold   = sel$threshold,
-      precision   = s_sel[["precision"]],
-      recall      = s_sel[["recall"]],
-      f1          = s_sel[["f1"]],
-      specificity = s_sel[["specificity"]],
-      fpr         = s_sel[["fpr"]],
-      alert_rate  = s_sel[["alert_rate"]],
-      lift        = s_sel[["lift"]],
-      tp          = as.integer(s_sel[["tp"]]),
-      fp          = as.integer(s_sel[["fp"]]),
-      fn          = as.integer(s_sel[["fn"]]),
-      tn          = as.integer(s_sel[["tn"]]),
-      precision_05 = s_05[["precision"]],
-      recall_05    = s_05[["recall"]],
-      f1_05        = s_05[["f1"]],
-      alert_rate_05 = s_05[["alert_rate"]],
-      stringsAsFactors = FALSE
-    )
+    metric_rows[[length(metric_rows) + 1L]] <- build_metric_row(id, sp, dsub, sel)
   }
 }
 metrics <- do.call(rbind, metric_rows)
 rownames(metrics) <- NULL
+
+test_metrics <- NULL
+if (RUN_TEST && !is.null(test_preds)) {
+  test_metric_rows <- list()
+  for (id in model_ids) {
+    dsub <- test_preds[[id]]
+    test_metric_rows[[length(test_metric_rows) + 1L]] <-
+      build_metric_row(id, "test", dsub, selected_thresholds[[id]])
+  }
+  test_metrics <- do.call(rbind, test_metric_rows)
+  rownames(test_metrics) <- NULL
+}
 
 # ============================================================
 # 6b. 特征消融（同一批 validation 357 日、同一 >60 标签）
@@ -567,6 +600,17 @@ for (id in model_ids) {
     file = file.path(DIR_PREDICTIONS, paste0("clf_", tolower(id), ".csv")),
     row.names = FALSE
   )
+}
+
+if (RUN_TEST) {
+  for (id in model_ids) {
+    write.csv(
+      test_preds[[id]],
+      file = file.path(DIR_PREDICTIONS, paste0("clf_", tolower(id), "_test.csv")),
+      row.names = FALSE
+    )
+  }
+  write.csv(test_metrics, file.path(DIR_TABLES, "clf_test_metrics.csv"), row.names = FALSE)
 }
 
 write.csv(threshold_all,   file.path(DIR_TABLES, "clf_threshold.csv"),   row.names = FALSE)
@@ -793,5 +837,11 @@ print(threshold_schemes[threshold_schemes$model == "C2",
                         c("scheme", "threshold", "tp", "fp", "fn", "tn",
                           "precision", "recall", "f1", "alert_rate", "lift")],
       row.names = FALSE)
-cat("RUN_TEST =", RUN_TEST, "（TRUE 时才会输出 test 指标）\n")
+if (RUN_TEST) {
+  cat("\n2014 测试集指标（仅 --split=test 时输出，单独保存）：\n")
+  print(test_metrics[, c("model", "outcome", "n", "prevalence", "auc", "pr_auc", "brier",
+                         "threshold", "precision", "recall", "f1", "lift", "tp", "fp", "fn", "tn")],
+        row.names = FALSE)
+}
+cat("\n测试集评估：", if (RUN_TEST) "已通过 --split=test 运行 2014 test（单独保存）" else "未运行（默认仅 train + validation）", "\n")
 cat("\n输出文件已写入 outputs/models、outputs/predictions、outputs/tables、outputs/figures\n")

@@ -8,6 +8,7 @@ source("code/00_config.R")
 source("code/01_prepare_daily.R")
 source("code/02_eda.R")
 source("code/03_regression.R")
+run_regression()
 source("code/04_classification.R")
 source("code/05_evaluate.R")
 

@@ -50,4 +50,10 @@ Rscript code/03_regression.R
 Rscript code/04_classification.R
 ```
 
-重新启动 Shiny 后会读取生成的文件。以上流程用于训练期和验证期，2014 年最终测试待全组冻结方案后单独运行。
+重新启动 Shiny 后会读取生成的文件。以上流程用于训练期和验证期，2014 年最终测试待全组冻结方案后单独运行：
+
+```sh
+Rscript code/04_classification.R --split=test
+```
+
+该命令只把测试预测写入 `outputs/predictions/clf_c1_test.csv`、`clf_c2_test.csv`、`clf_c3_test.csv`，把测试指标写入 `outputs/tables/clf_test_metrics.csv`；默认的 `Rscript code/04_classification.R` 只运行 train + validation，不会覆盖这些测试产物。
