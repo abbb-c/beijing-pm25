@@ -174,7 +174,15 @@ project_analysis <- function(repo_dir, config) {
         tags$p("C1 与 C2 使用同一高浓度标签。C3 使用重污染敏感性口径。"),
         result_table(clf_test, "分类 · 统一测试指标",
                      c("模型", "标签（μg/m³）", "报警概率阈值", "AUC", "精确率", "召回率", "F1", "误报", "漏报")),
-        tags$p(class = "analysis-source", "来源为 outputs/tables/final_metrics_test.csv。")
+        tags$p(
+          class = "analysis-source",
+          tags$a(
+            href = "https://github.com/abbb-c/beijing-pm25/blob/main/outputs/tables/final_metrics_test.csv",
+            target = "_blank",
+            rel = "noopener noreferrer",
+            "在 GitHub 查看 2014 年统一测试指标"
+          )
+        )
       )
     )
   )
