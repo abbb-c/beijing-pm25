@@ -25,13 +25,6 @@ Song Chen (2015), [Beijing PM2.5](https://archive.ics.uci.edu/dataset/381/beijin
 | 张子原 | 高浓度分类、概率阈值与独立测试 | [分类模型](https://github.com/abbb-c/beijing-pm25/pull/10) · [分类测试](https://github.com/abbb-c/beijing-pm25/pull/18) |
 | 徐京（组长） | Shiny 原型、统一评估与系统验收 | [预测接入](https://github.com/abbb-c/beijing-pm25/pull/12) · [统一测试结果](https://github.com/abbb-c/beijing-pm25/pull/20) |
 
-## 项目分章报告
-
-- [背景、数据处理与探索性分析](docs/A_report.docx)
-- [浓度回归与诊断](docs/B_report.docx)
-- [分类预警与阈值](docs/C_report.docx)
-- [原型、项目总结与团队协作](docs/D_报告.docx)
-
 ## 运行 Shiny 原型
 
 首次运行在 R 中安装依赖。
