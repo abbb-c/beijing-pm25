@@ -20,10 +20,17 @@ Song Chen (2015), [Beijing PM2.5](https://archive.ics.uci.edu/dataset/381/beijin
 
 | 成员 | 分工 | 代表交付 |
 |---|---|---|
-| A（HRX） | 共享日表、EDA、独立复现 | [气象字段](https://github.com/abbb-c/beijing-pm25/pull/7) · [EDA](https://github.com/abbb-c/beijing-pm25/pull/16) |
-| B（ZRY） | 浓度回归、诊断与独立测试 | [M8 回归](https://github.com/abbb-c/beijing-pm25/pull/11) · [回归测试](https://github.com/abbb-c/beijing-pm25/pull/19) |
-| C（ZZY） | 高浓度分类、概率阈值与独立测试 | [分类模型](https://github.com/abbb-c/beijing-pm25/pull/10) · [分类测试](https://github.com/abbb-c/beijing-pm25/pull/18) |
-| D（组长） | Shiny 原型、统一评估与系统验收 | [预测接入](https://github.com/abbb-c/beijing-pm25/pull/12) · [统一测试结果](https://github.com/abbb-c/beijing-pm25/pull/20) |
+| 黄如萱 | 共享日表、EDA、独立复现 | [气象字段](https://github.com/abbb-c/beijing-pm25/pull/7) · [EDA](https://github.com/abbb-c/beijing-pm25/pull/16) |
+| 赵睿妍 | 浓度回归、诊断与独立测试 | [M8 回归](https://github.com/abbb-c/beijing-pm25/pull/11) · [回归测试](https://github.com/abbb-c/beijing-pm25/pull/19) |
+| 张子原 | 高浓度分类、概率阈值与独立测试 | [分类模型](https://github.com/abbb-c/beijing-pm25/pull/10) · [分类测试](https://github.com/abbb-c/beijing-pm25/pull/18) |
+| 徐京（组长） | Shiny 原型、统一评估与系统验收 | [预测接入](https://github.com/abbb-c/beijing-pm25/pull/12) · [统一测试结果](https://github.com/abbb-c/beijing-pm25/pull/20) |
+
+## 项目分章报告
+
+- [背景、数据处理与探索性分析](docs/A_report.docx)
+- [浓度回归与诊断](docs/B_report.docx)
+- [分类预警与阈值](docs/C_report.docx)
+- [原型、项目总结与团队协作](docs/D_报告.docx)
 
 ## 运行 Shiny 原型
 
@@ -39,8 +46,8 @@ install.packages(c("shiny", "ggplot2", "scales", "gridExtra", "pROC"))
 shiny::runApp("code/app")
 ```
 
-- **历史回放**开放训练期和验证期日期，展示前一天的已知观测、次日预测浓度、高浓度概率和预警状态。点击「查看实测」可以对照目标日实测。默认使用 M8 与 C2，缺少 M8 时读取 M7。
-- **数据与模型评估**展示样本筛选、浓度持续性、2013 年验证集的模型与阈值对照、参数解读，以及 2014 年独立测试结果。页面使用脚本已生成的图表和指标。
+- **历史回放**开放训练期和验证期日期，展示前一天的已知观测、次日预测浓度、高浓度概率和预警状态。点击「查看实测」可以对照目标日实测。默认使用 M8 与 C2，缺少 M8 时读取 M7。主预警对应次日实测日均浓度超过 60 μg/m³ 的事件，C2 预测概率达到 60% 时触发预警。
+- **数据与模型评估**展示样本筛选、缺失与异常值处理、浓度持续性、2013 年验证集的模型与阈值对照、参数解读，以及 2014 年独立测试结果。页面使用脚本已生成的图表和指标。
 - 可以按[系统验收记录](docs/system_acceptance.md)复查两个验证期回放案例。
 
 ## 从原始数据复现
