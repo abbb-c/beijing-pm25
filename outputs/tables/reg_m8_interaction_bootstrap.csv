@@ -1,0 +1,2 @@
+split,year,n,calendar_days,block_days,repeats,seed,rmse_three,rmse_five,rmse_gain,ci95_low,ci95_high
+validation,2013,357,365,14,4000,217,52.800905826,52.522041189,0.278864637,-0.091682546,0.634871365
